@@ -1,0 +1,11 @@
+# Declared dependencies for SocialAI Zero.
+# Android/Termux compatible (pure Python / prebuilt wheels).
+# Install only if missing:  pip install -r requirements.txt
+requests
+python-dotenv
+Pillow
+
+# System-level prerequisites (NOT pip packages):
+#   - tesseract (with eng language data)  -> OCR
+#   - Shizuku + rish at ~/bin/rish        -> Android screen capture / input
+#   - X app (com.twitter.android)         -> X feed capture

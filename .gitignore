@@ -1,0 +1,41 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Backups and temporary scratch files
+*.backup
+*.backup_*
+*.bak
+*.before_*
+*.tmp
+temp/
+
+# Generated outputs (regenerable; may contain captured content)
+output/
+
+# Local test/diagnostic artifacts
+.pytest_cache/
+.coverage
+
+# Project artifacts & runtime data
+backups/
+output/
+temp/
+.env.tmp
+
+# Virtual environments
+venv/
+.venv/
+
+# Generated/runtime files
+*.jpeg
+*.log
+*.pem
+*.key
+socialai_zero_capture.png
