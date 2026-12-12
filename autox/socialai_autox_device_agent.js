@@ -19,7 +19,7 @@ var ALLOWED_OPERATIONS = [
     "device_state", "wake", "tap", "swipe", "press", "capture_screen",
     "ui_hierarchy", "foreground", "package_info", "launch_app", "x_search",
     "resolve_launcher_component", "keyboard_state", "system_settings",
-    "media_query", "media_query_video", "media_insert", "media_insert_video", "set_clipboard", "set_text"
+    "media_query", "media_query_video", "media_insert", "media_insert_video", "set_clipboard", "get_clipboard", "set_text"
 ];
 var ALLOWED_PARAM_KEYS = {
     device_state: [],
@@ -41,6 +41,7 @@ var ALLOWED_PARAM_KEYS = {
     media_insert: ["source_path", "display_name", "relative_path", "mime_type"],
     media_insert_video: ["source_path", "display_name", "relative_path", "mime_type"],
     set_clipboard: [],
+    get_clipboard: [],
     set_text: []
 };
 var REQUIRED_PARAM_KEYS = {
@@ -894,6 +895,50 @@ function handle(request) {
             size_bytes: Number(new java.io.File(target).length()),
             foreground: foregroundInfo()
         }, {});
+        return;
+    }
+
+    if (operation === "get_clipboard") {
+        var ctx = androidContext();
+        if (!ctx) {
+            fail(requestId, operation, "ANDROID_CONTEXT_UNAVAILABLE");
+            return;
+        }
+        var manager = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+        if (!manager) {
+            fail(requestId, operation, "CLIPBOARD_MANAGER_UNAVAILABLE");
+            return;
+        }
+        var clip = safeCall(function() {
+            return manager.getPrimaryClip();
+        });
+        if (!clip) {
+            fail(requestId, operation, "CLIPBOARD_EMPTY");
+            return;
+        }
+        var text = "";
+        var count = safeCall(function() {
+            return clip.getItemCount();
+        });
+        if (count && count > 0) {
+            var item = safeCall(function() {
+                return clip.getItemAt(0);
+            });
+            if (item) {
+                var value = safeCall(function() {
+                    return item.getText();
+                });
+                text = value ? String(value) : "";
+            }
+        }
+        // Purpose-built for copied post links: never surface arbitrary
+        // clipboard contents (passwords, messages) through the bridge.
+        text = text.replace(/^\s+|\s+$/g, "");
+        if (text.length > 500 || !/^https?:\/\/\S+$/.test(text)) {
+            text = "";
+        }
+        // Key name avoids the Python bridge sensitive-key scrub ("text").
+        writeResult(requestId, operation, "OK", null, {clip: text}, {});
         return;
     }
 

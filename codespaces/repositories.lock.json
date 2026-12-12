@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "repositories": [
+    {
+      "name": "remotion",
+      "url": "https://github.com/remotion-dev/remotion",
+      "commit": "f3d2bd33ef1911d4c8bad60434731503863f867c",
+      "license": "Remotion License; commercial terms require owner review",
+      "role": "Primary declarative React/TypeScript rendering engine"
+    },
+    {
+      "name": "animate",
+      "url": "https://github.com/cth9191/animate",
+      "commit": "7e5eb56feb2dd573f890e1b7b34748af43d58263",
+      "license": "MIT",
+      "role": "Procedural canvas, deterministic frame, voice-timing, and explainer skills"
+    },
+    {
+      "name": "bang-motion",
+      "url": "https://github.com/bangtutorial/bang-motion",
+      "commit": "c1aa65e921c970d858705fcb4a53a8294d1a4131",
+      "license": "MIT",
+      "role": "Kinetic typography, continuous-camera motion, and frame export skills"
+    },
+    {
+      "name": "openmontage",
+      "url": "https://github.com/OpenMontageInc/OpenMontage",
+      "commit": "d56b9ab8d55af571f53b13f74257dd8e2929bc74",
+      "license": "AGPL-3.0; keep isolated and preserve license/network obligations",
+      "role": "Agentic production pipelines, media tools, and quality-review knowledge"
+    },
+    {
+      "name": "vox-explainer",
+      "url": "https://github.com/CK42BB/vox-explainer-skill",
+      "commit": "7003225dc3ed1dee9e2ef8b91b05b82c04691aa9",
+      "license": "MIT",
+      "role": "VO-first collage, editorial pacing, and FFmpeg assembly skills; Atlas Cloud optional"
+    }
+  ]
+}

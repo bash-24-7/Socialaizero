@@ -211,6 +211,41 @@ class KaggleControllerTests(unittest.TestCase):
         self.assertIn("Pocket TTS", editorial)
         self.assertIn("tiny-charts", editorial)
 
+    def test_codespaces_agent_workspace_present(self):
+        root = Path(__file__).resolve().parents[1]
+        config = json.loads((root / "codespaces" / "opencode.json").read_text(encoding="utf-8"))
+        nvidia = config["providers"]["nvidia"]
+        self.assertEqual(
+            nvidia["settings"]["baseURL"],
+            "https://integrate.api.nvidia.com/v1",
+        )
+        self.assertIn("moonshotai/kimi-k3.1-pro", nvidia["models"])
+        self.assertIn("kimi-k3.1-pro", config["providers"]["moonshot"]["models"])
+
+        lock = json.loads(
+            (root / "codespaces" / "repositories.lock.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            {entry["name"] for entry in lock["repositories"]},
+            {"remotion", "animate", "bang-motion", "openmontage", "vox-explainer"},
+        )
+        for entry in lock["repositories"]:
+            self.assertEqual(len(entry["commit"]), 40)
+
+        sync_source = (
+            root / "codespaces" / "scripts" / "sync_repositories.py"
+        ).read_text(encoding="utf-8")
+        compile(sync_source, "sync_repositories.py", "exec")
+
+        agent = (
+            root / "codespaces" / ".opencode" / "agents" / "socialai-video-producer.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("mode: all", agent)
+        self.assertIn("final_video.mp4", agent)
+        self.assertIn("production_manifest.json", agent)
+        self.assertIn("Do not publish", agent)
+        self.assertIn("text only", agent)
+
     def test_build_kernel_script_validates_inputs(self):
         with self.assertRaises(ValueError):
             build_kernel_script("not a job!", "https://github.com/o/r.git", "main")
@@ -287,6 +322,66 @@ class CoordinatorKaggleSelectionTests(unittest.TestCase):
             config = _FakeKaggleController.instances[0].config
             self.assertEqual(config.access_token, "KGAT-fake-token")
             self.assertEqual(config.username, "testuser")
+
+    def test_submit_eligible_skips_gate_blocked_candidate(self):
+        import candidate_store as candidate_store_mod
+        from video.remote.coordinator import RemoteProductionCoordinator
+
+        def _candidate(cid, post_url):
+            return {
+                "candidate_id": cid,
+                "text": "OpenAI released a new model today with benchmarks",
+                "author_handle": "@alice",
+                "post_url": post_url,
+                "captured_at": "2026-12-12T00:00:00+00:00",
+                "evidence_verdict": "VERIFIED_FOR_CONTENT",
+                "evidence_verification": {
+                    "verified_facts": ["OpenAI released a new model today"],
+                    "sources": [
+                        {"url": "https://example.com/a"},
+                        {"url": "https://example.org/b"},
+                    ],
+                },
+            }
+
+        class _FakeRegistry:
+            def jobs(self):
+                return {}
+
+        class _FakeRepository:
+            def get_state(self, job_id):
+                raise KeyError(job_id)
+
+        class _FakeClient:
+            registry = _FakeRegistry()
+            repository = _FakeRepository()
+            signing_key = "test-signing-key"
+
+            def __init__(self):
+                self.submitted = []
+
+            def submit(self, envelope):
+                self.submitted.append(envelope)
+                return envelope["job"]["job_id"]
+
+        with tempfile.TemporaryDirectory() as temp:
+            candidate_file = Path(temp) / "captured_posts.json"
+            candidate_file.write_text(json.dumps([
+                _candidate("cand_blocked", None),
+                _candidate("cand_good", "https://x.com/alice/status/123"),
+            ]), encoding="utf-8")
+            coordinator = RemoteProductionCoordinator.__new__(RemoteProductionCoordinator)
+            coordinator.candidate_file = candidate_file
+            coordinator.editorial = None
+            coordinator.client = _FakeClient()
+            coordinator.submissions_per_poll = 1
+            coordinator.downloads_per_poll = 1
+            coordinator.download_with_media = False
+            coordinator.phone_content_enabled = False
+            submitted = coordinator.submit_eligible()
+            self.assertEqual(len(submitted), 1)
+            envelope = coordinator.client.submitted[0]
+            self.assertEqual(envelope["job"]["candidate_id"], "cand_good")
 
     def test_phone_video_content_falls_back_empty_on_generation_error(self):
         from video.remote.coordinator import RemoteProductionCoordinator

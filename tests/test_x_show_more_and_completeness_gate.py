@@ -202,6 +202,84 @@ class ExpansionRepairTests(unittest.TestCase):
                 ac.expand_x_post_control(control, _post())
 
 
+class PostUrlShareCaptureTests(unittest.TestCase):
+    def _run(self, pre, sheet, clip, post=None):
+        taps = []
+        launches = []
+
+        class _FakeAgent:
+            def execute(self, operation, params=None):
+                launches.append((operation, (params or {}).get("package")))
+                return {"status": "OK", "data": {}}
+
+            def get_clipboard(self):
+                return {"status": "OK", "data": {"clip": clip}}
+
+        post = post or {
+            "author_handle": "@alice",
+            "screen_region": {"top": 100, "bottom": 1200},
+        }
+        with mock.patch.object(ac, "capture_ui_hierarchy",
+                               side_effect=[pre, sheet]), \
+             mock.patch.object(ac, "tap_at_coordinates",
+                               side_effect=lambda x, y: taps.append((x, y))), \
+             mock.patch.object(ac, "_agent", return_value=_FakeAgent()), \
+             mock.patch("android_control.time.sleep"):
+            try:
+                result = ac.capture_post_url_via_share(post)
+            except Exception as error:  # noqa: BLE001 - returned for asserts
+                result = error
+        return result, taps, launches
+
+    _PRE = _hierarchy(
+        _node(text="Share", bounds="[1001,927][1048,974]",
+              clickable="true", enabled="true"),
+    )
+    _SHEET = _hierarchy(
+        _node(text="Copy link", bounds="[100,2200][400,2300]",
+              clickable="true", enabled="true"),
+    )
+
+    def test_share_copy_link_returns_normalized_canonical_url(self):
+        clip = "https://x.com/alice/status/1234567890?a=WWEfpUfz&s=19"
+        result, taps, launches = self._run(self._PRE, self._SHEET, clip)
+        self.assertEqual(result, "https://x.com/alice/status/1234567890")
+        self.assertEqual(taps, [(1024, 950), (250, 2250)])
+        self.assertEqual(launches, [
+            ("launch_app", "org.autojs.autoxjs.v6"),
+            ("launch_app", "com.twitter.android"),
+        ])
+
+    def test_author_mismatch_rejected(self):
+        clip = "https://x.com/bob/status/1234567890"
+        result, _taps, _launches = self._run(self._PRE, self._SHEET, clip)
+        self.assertIsInstance(result, RuntimeError)
+        self.assertIn("mismatch", str(result).lower())
+
+    def test_non_url_clipboard_rejected(self):
+        result, _taps, _launches = self._run(
+            self._PRE, self._SHEET, "not a url at all"
+        )
+        self.assertIsInstance(result, RuntimeError)
+
+    def test_two_shares_in_region_refuse_without_tap(self):
+        pre = _hierarchy(
+            _node(text="Share", bounds="[1001,400][1048,447]",
+                  clickable="true", enabled="true"),
+            _node(text="Share", bounds="[1001,927][1048,974]",
+                  clickable="true", enabled="true"),
+        )
+        result, taps, _launches = self._run(pre, self._SHEET, "https://x.com/alice/status/1")
+        self.assertIsInstance(result, RuntimeError)
+        self.assertEqual(taps, [])
+
+    def test_missing_copy_link_refuses_after_share_tap(self):
+        sheet = _hierarchy(_node(text="Share via", bounds="[100,2200][400,2300]"))
+        result, taps, _launches = self._run(self._PRE, sheet, "https://x.com/alice/status/1")
+        self.assertIsInstance(result, RuntimeError)
+        self.assertEqual(taps, [(1024, 950)])
+
+
 class CaptureIsVerifiedGateTests(unittest.TestCase):
     def test_truncated_record_fails_capture_is_verified(self):
         rec = _gemini_post(completeness="TRUNCATED")

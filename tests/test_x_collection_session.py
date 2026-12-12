@@ -76,6 +76,12 @@ class CollectionTestCase(unittest.TestCase):
                               side_effect=lambda src, label: self.root / f"{label}.png"),
             mock.patch.object(ac, "capture_screen", return_value=self.shot),
             mock.patch.object(ac, "capture_ui_hierarchy", return_value=EMPTY_XML),
+            # Share->copy-link is a device boundary: unavailable in
+            # fixtures unless a test opts in with its own return value.
+            mock.patch.object(
+                ac, "capture_post_url_via_share",
+                side_effect=RuntimeError("share capture unavailable in fixture"),
+            ),
             mock.patch.object(ac, "select_latest_tab",
                               return_value={"verified": True, "reason": None,
                                             "tabs": ["top", "latest"], "attempts": 1}),
@@ -448,6 +454,22 @@ class ContinuedSearchTests(CollectionTestCase):
         self.assertGreaterEqual(report["latest_verification_failures"], 1)
         self.assertEqual(len(report["queries_attempted"]), 2)
         self.assertEqual(report["latest_verified_queries"], 0)
+
+    def test_promoted_candidate_captures_post_url(self):
+        url = "https://x.com/alice/status/1234567890"
+        with mock.patch.object(
+            ac, "open_x_search", return_value=opened(VALID_XML, self.shot)
+        ), mock.patch.object(
+            ac, "scroll_x_results", return_value=unchanged_scroll(self.shot)
+        ), mock.patch.object(
+            ac, "capture_post_url_via_share", return_value=url
+        ) as capture_url:
+            candidates, report = self.run_session(min_target_candidates=1)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["post_url"], url)
+        self.assertEqual(candidates[0]["status_id"], "1234567890")
+        capture_url.assert_called_once()
+        self.assertEqual(report["post_url_captured"], 1)
 
     def test_failed_query_does_not_corrupt_session(self):
         with mock.patch.object(

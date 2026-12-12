@@ -1943,6 +1943,28 @@ def run_collection_session(
                     post["rank_breakdown"] = ranking["breakdown"]
                     post["rank_explanation"] = ranking["explanation"]
                     post["ai_review_status"] = "PENDING"
+                    # Canonical identity at promotion: X search
+                    # hierarchies rarely expose status URLs, and the
+                    # evidence gate requires post_url. Capture it via
+                    # Share -> Copy link (bounded, fail-soft: a failed
+                    # capture is recorded and the candidate is kept
+                    # with post_url unset rather than guessed).
+                    if not post.get("post_url"):
+                        try:
+                            post["post_url"] = ac.capture_post_url_via_share(post)
+                            _status_match = re.search(
+                                r"/status/(\d+)", post["post_url"]
+                            )
+                            if _status_match:
+                                post["status_id"] = _status_match.group(1)
+                            report["post_url_captured"] = (
+                                report.get("post_url_captured", 0) + 1
+                            )
+                        except Exception as error:
+                            report["errors"].append(
+                                f"post_url capture failed ({label}): "
+                                f"{type(error).__name__}: {str(error)[:150]}"
+                            )
                     candidates.append(post)
                     report["candidates_collected"] = len(candidates)
 

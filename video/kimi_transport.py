@@ -45,6 +45,12 @@ def request_kimi(
     temperature=0.4, json_mode=False, timeout=90, attempts=3, sleep_fn=None,
     random_fn=None, session=None, usage_logger=None,
 ):
+    # NVIDIA NIM Kimi K3.1 Pro rejects non-1.0 temperatures with
+    # HTTP 503 (verified live: 0.4 -> 503, 1.0 -> 200 for
+    # moonshotai/kimi-k3.1-pro; sampling is fixed at temperature 1.0).
+    # Moonshot-direct calls keep caller temperature unchanged.
+    if "kimi-k3.1" in (model or "").lower() and "integrate.api.nvidia.com" in (base_url or ""):
+        temperature = 1.0
     payload = {
         "model": model,
         "messages": [

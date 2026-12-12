@@ -10,7 +10,11 @@ import candidate_store
 import secrets_loader
 from video.remote.protocol import create_job_envelope
 from video.remote.codespaces import CodespacesConfig, CodespacesController
-from video.remote.evidence import build_evidence_package, require_production_eligible
+from video.remote.evidence import (
+    EvidenceGateError,
+    build_evidence_package,
+    require_production_eligible,
+)
 from video.remote.phone_client import RemoteJobClient
 from video.remote.r2 import R2ObjectStore
 from video.remote.store import JobRepository
@@ -174,15 +178,30 @@ class RemoteProductionCoordinator:
             candidate_id = candidate.get("candidate_id")
             if candidate_id in known:
                 try:
-                    self.client.repository.get_state(known[candidate_id])
-                    continue
+                    existing_state, _ = self.client.repository.get_state(
+                        known[candidate_id]
+                    )
+                    # A terminally FAILED/CANCELLED job must not block a
+                    # later resubmission (e.g. after a provider outage
+                    # fix); active/completed jobs still dedupe.
+                    if existing_state.get("state") not in ("FAILED", "CANCELLED"):
+                        continue
                 except KeyError:
                     pass
             if self.editorial is not None and candidate.get("content_generation_status") != "COMPLETED":
                 continue
             if candidate.get("evidence_verdict") != "VERIFIED_FOR_CONTENT":
                 continue
-            evidence = require_production_eligible(build_evidence_package(candidate))
+            try:
+                evidence = require_production_eligible(build_evidence_package(candidate))
+            except EvidenceGateError as error:
+                # One gate-blocked verified candidate (e.g. missing
+                # post_url identity) must not abort the whole poll and
+                # starve every later eligible candidate.
+                print(
+                    f"Skipping gate-blocked candidate {candidate_id}: {error}"
+                )
+                continue
             if self.editorial is None:
                 phone_content, initial_brief = ({}, {})
                 if self.phone_content_enabled:

@@ -2374,6 +2374,95 @@ def expand_x_post_control(control, post=None):
 
     return _expand_once()
 
+def capture_post_url_via_share(post):
+    """Capture a post's canonical URL via Share -> Copy link -> clipboard.
+
+    X search hierarchies do not expose status IDs or post URLs (verified
+    on device), so identity extraction from link nodes almost always
+    yields None and the evidence gate blocks every candidate. This is
+    the reliable on-device path: tap the post's exact Share icon
+    (selected within the post's screen region on a fresh hierarchy),
+    tap the sheet's exact ``Copy link`` item, read the clipboard via
+    the AutoX agent (foreground-launched; URL-guarded in the agent),
+    and validate the result against the post author before returning
+    the normalized ``https://x.com/<handle>/status/<id>`` URL.
+    ``View more``/ambiguous shares never tap. Raises on any ambiguity.
+    """
+    from xml_automation import find_nodes, parse_hierarchy
+
+    if not isinstance(post, dict):
+        raise TypeError("post must be a dictionary")
+    author = str(post.get("author_handle") or post.get("author") or "")
+    author = author.strip().lstrip("@")
+    region = post.get("screen_region") or {}
+    region_top = region.get("top")
+    region_bottom = region.get("bottom")
+
+    hierarchy = capture_ui_hierarchy()
+    if not isinstance(hierarchy, str) or not hierarchy.strip():
+        raise RuntimeError("Fresh hierarchy unavailable for Share match")
+    nodes = parse_hierarchy(hierarchy)
+    shares = [
+        n for n in nodes
+        if (n.text or n.desc or "").strip().lower() == "share"
+        and n.right > n.left and n.bottom > n.top
+    ]
+    if region_top is not None and region_bottom is not None:
+        shares = [
+            n for n in shares
+            if region_top <= n.center_y <= region_bottom
+        ]
+    if len(shares) != 1:
+        raise RuntimeError(
+            "Share target verification failed: expected exactly one "
+            f"Share control for this post, found {len(shares)}. "
+            "Refusing to tap."
+        )
+    share = shares[0]
+    tap_at_coordinates(round(share.center_x), round(share.center_y))
+    time.sleep(2)
+
+    sheet = capture_ui_hierarchy()
+    sheet_nodes = parse_hierarchy(sheet or "")
+    copy_nodes = find_nodes(sheet_nodes, text="Copy link", exact_text=True)
+    if len(copy_nodes) != 1:
+        raise RuntimeError(
+            "Copy link verification failed: expected exactly one "
+            f"Copy link item, found {len(copy_nodes)}. Refusing to tap."
+        )
+    copy_node = copy_nodes[0]
+    tap_at_coordinates(round(copy_node.center_x), round(copy_node.center_y))
+    time.sleep(1.5)
+
+    agent = _agent()
+    agent.execute("launch_app", {"package": "org.autojs.autoxjs.v6"})
+    time.sleep(2)
+    result = agent.get_clipboard()
+    clip = str((result.get("data") or {}).get("clip") or "").strip()
+    # Best-effort restore of the X task; URL validity is decided below
+    # regardless of restoration outcome.
+    try:
+        agent.execute("launch_app", {"package": X_PACKAGE})
+        time.sleep(1.5)
+    except Exception:
+        pass
+    match = re.match(
+        r"https://(?:www\.)?(?:x\.com|twitter\.com)/([^/]+)/status/(\d+)",
+        clip,
+    )
+    if not match:
+        raise RuntimeError(
+            "Copied link clipboard content is not a canonical post URL"
+        )
+    handle, status_id = match.group(1), match.group(2)
+    if author and handle.lower() != author.lower():
+        raise RuntimeError(
+            "Copied link author mismatch: "
+            f"expected @{author}, clipboard has @{handle}"
+        )
+    return f"https://x.com/{handle}/status/{status_id}"
+
+
 # --- X search navigation (Parts C1/C2/C3) -----------------------------
 #
 # Real-device evidence (2026-11-23): the X search results tab bar renders

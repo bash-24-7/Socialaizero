@@ -83,6 +83,7 @@ ALLOWED_OPERATIONS = frozenset(
         "media_insert",
         "media_insert_video",
         "set_clipboard",
+        "get_clipboard",
         "set_text",
     }
 )
@@ -590,6 +591,10 @@ class AutoXDeviceAgent:
 
     def set_clipboard(self, text):
         return self.execute("set_clipboard", {"text": str(text)})
+
+    def get_clipboard(self):
+        """Read clipboard text via the agent (URL-guarded in JS handler)."""
+        return self.execute("get_clipboard", {})
 
     def set_text(self, text):
         """Set the focused editable's exact text through accessibility."""
