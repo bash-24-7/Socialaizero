@@ -1343,7 +1343,10 @@ def _review(context):
             "output_refs": {"candidate_id": context["candidate_id"]},
             "output_hashes": {"candidate_file": candidate_digest},
         }
-    if record.get("ai_review_status") in (None, "PENDING"):
+    if record.get("ai_review_status") in (None, "PENDING", "AI_REVIEW_ERROR"):
+        # An errored review is not a completed stage: fail so the
+        # orchestrator retries (bounded by stage attempts) instead of
+        # caching COMPLETED over a candidate research will never accept.
         return {
             "status": STATUS_FAILED,
             "error_class": "AI_REVIEW_NOT_COMPLETED",

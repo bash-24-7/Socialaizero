@@ -232,7 +232,10 @@ def review_pending_candidates(target_candidate_id=None):
             continue
 
         pending_status = post.get("ai_review_status")
-        if pending_status not in (None, "", "PENDING"):
+        # AI_REVIEW_ERROR is retryable: a transient malformed model
+        # response must not permanently strand the candidate (research
+        # only accepts APPROVED_FOR_RESEARCH / NEEDS_VERIFICATION).
+        if pending_status not in (None, "", "PENDING", "AI_REVIEW_ERROR"):
             continue
 
         if not str(post.get("text") or "").strip():

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import artifact_safety
 from ai.gemini_client import ask_gemini
 from research import safe_fetch
-from research.web_search import search_web, read_page
+from research.web_search import is_relevant, search_web, read_page
 from secrets_loader import get_secret
 
 BASE_DIR = Path.home() / "SocialAI-Zero"
@@ -23,7 +23,7 @@ OUTPUT_DIR = BASE_DIR / "output" / "research"
 
 RESEARCH_TEMPERATURE = 0.3
 
-MAX_PAGES = 4
+MAX_PAGES = 6
 MAX_TEXT_PER_PAGE = 1800
 VERIFIED_FACT_HEADING = "VERIFIED FACTS:"
 # Machine-readable section of the research report: one JSON object per
@@ -533,6 +533,69 @@ def clean_queries(raw, topic):
     return queries
 
 
+_SHORT_QUERY_STOPWORDS = {
+    "the", "a", "an", "and", "or", "for", "to", "of", "in", "on", "with",
+    "by", "is", "are", "was", "were", "be", "been", "this", "that", "it",
+    "its", "as", "at", "from", "into", "about",
+}
+
+
+def short_topic_text(topic, max_chars=140):
+    """First sentence of the topic, whitespace-collapsed for relevance."""
+    first = re.split(r"(?<=[.!?])\s+|\n", str(topic or "").strip(), maxsplit=1)[0]
+    return " ".join(first.split())[:max_chars].strip()
+
+
+def short_entity_query(topic, max_words=6):
+    """Short, relevant keyword query from the topic's first sentence.
+
+    Long/full-post queries dilute search results with unrelated pages
+    that merely share generic words; a few distinctive entity words
+    (names, numbers, places) retrieve on-claim reporting instead.
+    """
+    seen = set()
+    tokens = []
+    for word in re.findall(
+        r"[A-Za-z0-9][A-Za-z0-9'-]*", short_topic_text(topic)
+    ):
+        lowered = word.lower()
+        if len(word) <= 2 or lowered in _SHORT_QUERY_STOPWORDS:
+            continue
+        if lowered in seen:
+            continue
+        seen.add(lowered)
+        tokens.append(word)
+        if len(tokens) >= max_words:
+            break
+    return " ".join(tokens)
+
+
+def _result_matches_short_topic(short_topic, result):
+    """Strict relevance for one search result against the short topic.
+
+    Beyond the generic overlap check, require a distinctive token
+    (capitalized name or digit-bearing token from the short topic,
+    e.g. ``SpaceX``/``Southaven``/``64-foot``) in the title/snippet.
+    Generic-word overlap alone lets sponsored/tangential pages
+    (data-center marketing, unrelated AI posts) consume read slots.
+    """
+    text = (
+        (result.get("title") or "") + " " + (result.get("snippet") or "")
+    ).lower()
+    if not is_relevant(short_topic, text):
+        return False
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'-]*", short_topic or "")
+    distinctive = {
+        word.lower()
+        for word in words
+        if (word[:1].isupper() and len(word) > 2)
+        or any(char.isdigit() for char in word)
+    }
+    if not distinctive:
+        return True
+    return any(token in text for token in distinctive)
+
+
 def compact_sources(sources):
     """Prepare dated, freshness-labeled evidence for Gemini."""
 
@@ -686,6 +749,15 @@ one per line. Do not number them or explain them.
 
         queries = clean_queries(planning_text, topic)
 
+        # Always add one short entity query: long/full-post queries
+        # dilute results with unrelated pages sharing generic words.
+        entity_query = short_entity_query(topic)
+        if entity_query and entity_query.lower() not in {
+            q.lower() for q in queries
+        }:
+            queries.append(entity_query)
+        short_topic = short_topic_text(topic)
+
         print("\nSelected searches:")
         for query in queries:
             print("-", query)
@@ -701,7 +773,7 @@ one per line. Do not number them or explain them.
             try:
                 results = search_web(
                     query,
-                    limit=5,
+                    limit=8,
                     after_date=recent_after if query == queries[0] else None
                 )
             except Exception as search_error:
@@ -717,6 +789,12 @@ one per line. Do not number them or explain them.
                 url = result.get("url", "").strip()
 
                 if not url or url in seen_urls:
+                    continue
+
+                # Cheap relevance pre-filter on title+snippet against
+                # the short topic before spending a page read on it.
+                if not _result_matches_short_topic(short_topic, result):
+                    print("Skipped unrelated search result.")
                     continue
 
                 try:
@@ -737,7 +815,7 @@ one per line. Do not number them or explain them.
                 seen_urls.add(url)
 
                 try:
-                    page = read_page(url, topic=topic)
+                    page = read_page(url, topic=short_topic)
                 except Exception as page_error:
                     print("Page error:", page_error)
                     continue

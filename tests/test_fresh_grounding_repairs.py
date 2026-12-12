@@ -526,5 +526,40 @@ class ExplicitEngagementInvitationTests(unittest.TestCase):
         self.assertIn("do not replace", guidance)
 
 
+class ShortResearchQueryTests(unittest.TestCase):
+    def test_short_topic_text_uses_first_sentence(self):
+        topic = "SpaceX is building a 64-foot wall around its data center. Will it stop complaints? More detail follows here."
+        self.assertEqual(
+            ra.short_topic_text(topic),
+            "SpaceX is building a 64-foot wall around its data center.",
+        )
+
+    def test_short_entity_query_caps_significant_words(self):
+        topic = (
+            "SpaceX is building a 64-foot wall around its new data center "
+            "in Southaven Mississippi to stop noise complaints from neighbors"
+        )
+        query = ra.short_entity_query(topic)
+        self.assertEqual(query, "SpaceX building 64-foot wall around new")
+        self.assertLessEqual(len(query.split()), 6)
+
+    def test_short_entity_query_dedupes_case_insensitively(self):
+        query = ra.short_entity_query("Model model MODEL release today tomorrow")
+        self.assertEqual(query.lower().split().count("model"), 1)
+
+    def test_result_matches_short_topic_requires_distinctive_token(self):
+        short = "SpaceX is building a 64-foot wall around its data center."
+        on_claim = {
+            "title": "SpaceX is building a 64-foot wall around its data center",
+            "snippet": "Southaven residents complained about noise for a year.",
+        }
+        tangential = {
+            "title": "Scale Across the New Era of AI Networking in the data center",
+            "snippet": "Building the data center infrastructure for AI workloads.",
+        }
+        self.assertTrue(ra._result_matches_short_topic(short, on_claim))
+        self.assertFalse(ra._result_matches_short_topic(short, tangential))
+
+
 if __name__ == "__main__":
     unittest.main()
