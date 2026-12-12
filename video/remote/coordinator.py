@@ -84,7 +84,7 @@ class RemoteProductionCoordinator:
                 secrets_dataset=str(env.get("KAGGLE_SECRETS_DATASET") or "").strip(),
                 repo_url=env.get(
                     "SOCIALAI_VIDEO_REPO_URL",
-                    "https://github.com/bash-24-7/socialai-video-production.git",
+                    "https://github.com/bash-24-7/Socialaizero.git",
                 ),
                 branch=env.get("CODESPACE_BRANCH", "main"),
             ))

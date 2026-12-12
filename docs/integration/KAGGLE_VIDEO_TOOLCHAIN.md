@@ -43,7 +43,7 @@ Phone (Gemini analysis + captions + VIDEO PROMPT DETAILS)
    | `KIMI_API_KEY` or `MOONSHOT_API_KEY` | Alternative direct-Moonshot path |
    | `KIMI_BASE_URL`, `KIMI_MODEL` | Optional overrides |
    | `OPENCODE_MODEL` | Optional OpenCode model override (default `nvidia/moonshotai/kimi-k3.1-pro` with NVIDIA key, else `moonshot/kimi-k3.1-pro`) |
-   | `GH_TOKEN` | Read access to private `bash-24-7/socialai-video-production` |
+   | `GH_TOKEN` | Optional now: the kernel clones public `bash-24-7/Socialaizero` (no token needed). If kept, scope it to Socialaizero Contents read-only |
    | `JOB_SIGNING_KEY`, `R2_*` | Signed job envelope + artifact upload (must match phone secrets). `R2_*` is any S3-compatible store: Cloudflare R2 (free tier needs a payment method on file to activate), or free no-card Supabase Storage (`R2_ENDPOINT=https://<ref>.storage.supabase.co/storage/v1/s3`, `R2_REGION=<project-region>`; free limits 1 GB storage, 50 MB max file, project pauses after 1 week idle) |
 
 ## What the kernel installs per job (fail-soft)
@@ -53,24 +53,28 @@ best-effort so one dead install never kills a renderable job:
 
 1. Node 20 tarball if missing, Remotion studio `npm install` +
    `remotion browser ensure`.
-2. Pinned specialist engines via the production repo's own
-   `codespaces/scripts/sync_repositories.py` + `repositories.lock.json`
-   (full-SHA verified): `remotion-dev/remotion`, `cth9191/animate`,
+2. Pinned specialist engines via `codespaces/scripts/sync_repositories.py`
+   + `repositories.lock.json` **when present in the clone** (full-SHA
+   verified): `remotion-dev/remotion`, `cth9191/animate`,
    `bangtutorial/bang-motion`, `OpenMontageInc/OpenMontage` (AGPL-3.0 -
    keep isolated, owner license review), `CK42BB/vox-explainer-skill`.
+   The kernel clones public `bash-24-7/Socialaizero` by default; until a
+   `codespaces/` workspace exists there this step is skipped and the
+   legacy Remotion worker below renders the video.
 3. Extra toolchain clones into `/tmp/socialai-tools/`:
    `haidrrrry/claude-remotion-skill` (Remotion motion-graphics skill,
    incl. `gen-sfx.mjs`/`gen-track.mjs` for SFX/music cues),
    `Aryanutkarsh/SeeCode` (animated JSON-spec diagrams),
    `btahir/open-lofi` (public-domain lofi beds).
 4. `pip install pocket-tts` (CPU TTS voice, `kyutai-labs/pocket-tts`).
-5. OpenCode CLI (`npm i -g opencode-ai`). If present **and** an agent key
-   (NVIDIA/Kimi/Moonshot) exists, the job runs
-   `video.remote.opencode_worker` (agent `socialai-video-producer`,
-   codespaces workspace/config from the production repo, NVIDIA provider
-   already defined there). Otherwise it falls back to the legacy
-   `video.remote.worker` trusted-Remotion path. Either way the existing
-   identity/rights/ffprobe/QA gates still decide what reaches R2.
+5. OpenCode CLI (`npm i -g opencode-ai`). If present, an agent key
+   (NVIDIA/Kimi/Moonshot) exists, **and** `codespaces/opencode.json`
+   exists in the clone, the job runs `video.remote.opencode_worker`
+   (agent `socialai-video-producer`, NVIDIA provider defined in that
+   config). Otherwise it falls back to the legacy
+   `video.remote.worker` trusted-Remotion path (Kimi via NVIDIA env
+   defaults still apply). Either way the existing
+   identity/rights/ffprobe/QA gates still decide what reaches the store.
 
 ## Visual archetypes (styles, not extra repos)
 

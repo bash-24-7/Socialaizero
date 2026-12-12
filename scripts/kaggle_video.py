@@ -52,7 +52,7 @@ from video.remote.kaggle import (  # noqa: E402
     load_access_token,
 )
 
-DEFAULT_REPO_URL = "https://github.com/bash-24-7/socialai-video-production.git"
+DEFAULT_REPO_URL = "https://github.com/bash-24-7/Socialaizero.git"
 VENV_KAGGLE = Path.home() / ".venvs" / "kaggle" / "bin" / "kaggle"
 
 

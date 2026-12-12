@@ -81,7 +81,7 @@ def load_access_token(environ=None, path=None):
 class KaggleConfig:
     username: str
     api_key: str
-    repo_url: str = "https://github.com/bash-24-7/socialai-video-production.git"
+    repo_url: str = "https://github.com/bash-24-7/Socialaizero.git"
     branch: str = "main"
     title_prefix: str = "SocialAI Zero"
     # New-style KGAT access token; when set, Bearer auth replaces
@@ -209,7 +209,7 @@ if _token and _clone_url.startswith("https://github.com/"):
     _clone_url = _clone_url.replace(
         "https://github.com/", "https://x-access-token:" + _token + "@github.com/", 1
     )
-_root = "/tmp/socialai-video-production"
+_root = "/tmp/socialai-zero"
 subprocess.run(
     ["git", "clone", "--depth", "1", "--branch", BRANCH, _clone_url, _root],
     check=True,
@@ -267,7 +267,10 @@ _has_agent_key = any(
     os.environ.get(_name)
     for _name in ("NVIDIA_API_KEY", "KIMI_API_KEY", "MOONSHOT_API_KEY")
 )
-if _opencode and _has_agent_key:
+_has_opencode_config = os.path.isfile(
+    os.path.join(_root, "codespaces", "opencode.json")
+)
+if _opencode and _has_agent_key and _has_opencode_config:
     _env["CODESPACE_VIDEO_BACKEND"] = "opencode"
     _env["OPENCODE_BIN"] = _opencode
     if not _env.get("OPENCODE_MODEL"):
