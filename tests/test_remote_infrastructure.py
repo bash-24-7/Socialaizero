@@ -32,6 +32,42 @@ class RemoteInfrastructureTests(unittest.TestCase):
         with self.assertRaises(StoreConflict):
             store.put_bytes("key", b"data", expected_etag="old")
 
+    def test_s3_endpoint_with_path_and_custom_region(self):
+        # Supabase Storage shape: path-style endpoint + project region.
+        response = mock.Mock(status_code=200, headers={"ETag": '"etag-2"'})
+        session = mock.Mock()
+        session.request.return_value = response
+        store = R2ObjectStore(
+            "https://proj.storage.supabase.co/storage/v1/s3", "private-bucket",
+            "access-id", "secret-key", session=session, region="ap-southeast-1",
+        )
+        store.put_bytes("jobs/job_test/state.json", b"{}", if_none_match=True)
+        args, kwargs = session.request.call_args
+        self.assertEqual(args[:2], (
+            "PUT",
+            "https://proj.storage.supabase.co/storage/v1/s3/private-bucket/socialai/jobs/job_test/state.json",
+        ))
+        self.assertIn("/ap-southeast-1/s3/aws4_request", kwargs["headers"]["authorization"])
+
+    def test_from_environ_reads_region(self):
+        store = R2ObjectStore.from_environ({
+            "R2_ENDPOINT": "https://proj.storage.supabase.co/storage/v1/s3",
+            "R2_BUCKET": "bucket",
+            "R2_ACCESS_KEY_ID": "id",
+            "R2_SECRET_ACCESS_KEY": "secret",
+            "R2_REGION": "ap-south-1",
+        })
+        self.assertEqual(store.region, "ap-south-1")
+        self.assertEqual(store.endpoint_path, "/storage/v1/s3")
+        default = R2ObjectStore.from_environ({
+            "R2_ENDPOINT": "https://account.r2.cloudflarestorage.com",
+            "R2_BUCKET": "bucket",
+            "R2_ACCESS_KEY_ID": "id",
+            "R2_SECRET_ACCESS_KEY": "secret",
+        })
+        self.assertEqual(default.region, "auto")
+        self.assertEqual(default.endpoint_path, "")
+
     def test_codespaces_launch_uses_fixed_argv_and_job_id(self):
         runner = mock.Mock()
         runner.run.return_value = mock.Mock(
