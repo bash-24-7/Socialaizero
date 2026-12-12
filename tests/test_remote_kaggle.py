@@ -136,7 +136,7 @@ class KaggleControllerTests(unittest.TestCase):
             "https://github.com/bash-24-7/socialai-video-production.git",
             "main",
         )
-        self.assertIn("/kaggle/input/*/secrets.env", script)
+        self.assertIn("/kaggle/input/**/secrets.env", script)
         self.assertIn("UserSecretsClient", script)
 
     def test_missing_credentials_fail_closed(self):
