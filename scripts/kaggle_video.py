@@ -217,6 +217,16 @@ def _token_controller(username, args):
             dataset = str(secrets_loader.get_secret("KAGGLE_SECRETS_DATASET") or "").strip()
         except Exception:
             dataset = ""
+    gpu_setting = str(os.environ.get("KAGGLE_GPU") or "").strip().lower()
+    if not gpu_setting:
+        try:
+            import secrets_loader
+
+            gpu_setting = str(
+                secrets_loader.get_secret("KAGGLE_GPU") or ""
+            ).strip().lower()
+        except Exception:
+            gpu_setting = ""
     return KaggleController(KaggleConfig(
         username=username,
         api_key="",
@@ -224,6 +234,7 @@ def _token_controller(username, args):
         branch=getattr(args, "branch", "main"),
         access_token=load_access_token(),
         secrets_dataset=dataset,
+        gpu=gpu_setting in ("1", "true", "yes"),
     ))
 
 

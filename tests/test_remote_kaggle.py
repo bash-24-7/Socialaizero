@@ -72,7 +72,7 @@ class KaggleControllerTests(unittest.TestCase):
             seen["kwargs"] = kwargs
             return FakeResponse({"ref": "testuser/socialai-job-aaa", "url": "https://www.kaggle.com/x"})
 
-        config = _config(api_key="", access_token="KGAT-fake-token")
+        config = _config(api_key="", access_token="KGAT-fake-token", gpu=True)
         controller = KaggleController(config, session=FakeSession(handler))
         result = controller.launch(JOB_ID)
         self.assertEqual(seen["kwargs"]["headers"]["Authorization"], "Bearer KGAT-fake-token")
@@ -81,6 +81,8 @@ class KaggleControllerTests(unittest.TestCase):
         payload = seen["kwargs"]["json"]
         self.assertEqual(payload["slug"], f"testuser/socialai-job-{'a' * 32}")
         self.assertEqual(payload["newTitle"], f"socialai job {'a' * 32}")
+        self.assertTrue(payload["enableGpu"])
+        self.assertEqual(payload["machineShape"], "NvidiaTeslaT4")
         self.assertIn(JOB_ID, payload["text"])
         self.assertEqual(result["state"], "queued")
 
@@ -308,6 +310,7 @@ class CoordinatorKaggleSelectionTests(unittest.TestCase):
                 "R2_SECRET_ACCESS_KEY": "secret",
                 "KAGGLE_USERNAME": "testuser",
                 "KAGGLE_ACCESS_TOKEN": "KGAT-fake-token",
+                "KAGGLE_GPU": "1",
                 "CODESPACE_BRANCH": "main",
                 "SOCIALAI_ROOT": temp,
             }
@@ -321,6 +324,7 @@ class CoordinatorKaggleSelectionTests(unittest.TestCase):
                 RemoteProductionCoordinator.from_environ(env)
             config = _FakeKaggleController.instances[0].config
             self.assertEqual(config.access_token, "KGAT-fake-token")
+            self.assertTrue(config.gpu)
             self.assertEqual(config.username, "testuser")
 
     def test_submit_eligible_skips_gate_blocked_candidate(self):

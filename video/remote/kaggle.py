@@ -92,6 +92,9 @@ class KaggleConfig:
     # UI secrets (no metadata field exists), so dataset_sources is the
     # only push-time channel that survives; see KAGGLE_VIDEO_TOOLCHAIN.md.
     secrets_dataset: str = ""
+    # GPU accelerator (Kaggle NvidiaTeslaT4 x2) instead of CPU/TPU.
+    # Faster Chromium/Remotion rendering; uses the separate GPU quota.
+    gpu: bool = False
 
 
 def kernel_slug_for_job(job_id):
@@ -409,7 +412,7 @@ class KaggleController:
             "language": "python",
             "kernel_type": "script",
             "is_private": True,
-            "enable_gpu": False,
+            "enable_gpu": bool(self.config.gpu),
             "enable_internet": True,
             "dataset_sources": (
                 [self.config.secrets_dataset] if self.config.secrets_dataset else []
@@ -418,6 +421,8 @@ class KaggleController:
             "competition_sources": [],
             "model_sources": [],
         }
+        if self.config.gpu:
+            metadata["machine_shape"] = "NvidiaTeslaT4"
         if self._access_token():
             # The KGAT token API parses kernels/push as JSON (multipart
             # form gets HTTP 400); legacy Basic auth keeps multipart.
@@ -434,7 +439,8 @@ class KaggleController:
                     "language": "python",
                     "kernelType": "script",
                     "isPrivate": True,
-                    "enableGpu": False,
+                    "enableGpu": bool(self.config.gpu),
+                    "machineShape": "NvidiaTeslaT4" if self.config.gpu else None,
                     "enableInternet": True,
                     "datasetDataSources": metadata["dataset_sources"],
                     "competitionDataSources": [],

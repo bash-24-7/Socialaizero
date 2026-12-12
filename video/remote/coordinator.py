@@ -67,7 +67,7 @@ class RemoteProductionCoordinator:
         if backend == "kaggle":
             secret_names += (
                 "KAGGLE_USERNAME", "KAGGLE_KEY", "KAGGLE_SECRETS_DATASET",
-                "KAGGLE_ACCESS_TOKEN", "KAGGLE_API_TOKEN",
+                "KAGGLE_ACCESS_TOKEN", "KAGGLE_API_TOKEN", "KAGGLE_GPU",
             )
         for name in secret_names:
             if not env.get(name):
@@ -86,6 +86,7 @@ class RemoteProductionCoordinator:
                 api_key=env.get("KAGGLE_KEY") or env.get("KAGGLE_API_KEY", ""),
                 access_token=load_access_token(env),
                 secrets_dataset=str(env.get("KAGGLE_SECRETS_DATASET") or "").strip(),
+                gpu=str(env.get("KAGGLE_GPU") or "").strip().lower() in ("1", "true", "yes"),
                 repo_url=env.get(
                     "SOCIALAI_VIDEO_REPO_URL",
                     "https://github.com/bash-24-7/Socialaizero.git",
