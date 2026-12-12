@@ -52,6 +52,7 @@ TOOL_REPOS = (
     ("claude-remotion-skill", "https://github.com/haidrrrry/claude-remotion-skill"),
     ("seecode", "https://github.com/Aryanutkarsh/SeeCode"),
     ("open-lofi", "https://github.com/btahir/open-lofi"),
+    ("givemotion", "https://github.com/givemotion/givemotion"),
 )
 
 

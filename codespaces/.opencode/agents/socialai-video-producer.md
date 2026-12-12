@@ -49,6 +49,24 @@ Required outputs in that work directory:
   `hashtags` (5–8 unique `#Tag` values, each appearing exactly once
   in the description)
 
+Engine selection:
+
+- `givemotion` (in `$SOCIALAI_TOOLS_DIR/givemotion`, CLI via
+  `npx -y givemotion`) is preferred for kinetic-type, caption-led and
+  chart scenes: read its SKILL.md first, then use its loop —
+  `givemotion check` → `givemotion snapshot` (look at
+  `snapshots/sheet.png`) → `givemotion render`. It runs on Node 20+,
+  mixes narration + ducked music, and word-times captions from a
+  `data-words` transcript. Declare `"engine": "givemotion"` in scenes
+  you render with it.
+- `remotion` remains the default for structured scene templates from
+  `../video_studio`. `animate`, `bang_motion`, `openmontage`,
+  `vox_explainer` remain available per the lockfile roles.
+- HyperFrames was evaluated and proven renderable, but is not wired
+  as a default engine (Node ≥22.19 + Android path-safety check
+  friction); use it only if a scene clearly needs it and you can
+  verify the render locally.
+
 Evidence rules (non-negotiable):
 
 - Use only claims in the job's `evidence_package` verified claims.

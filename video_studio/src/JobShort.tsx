@@ -94,13 +94,13 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
     const shown = struck ? 0 : count;
     const ring = interpolate(frame, [12, 52], [0, 1], {...clamp, easing: ease});
     return (
-      <div style={{position: 'absolute', top: 560, left: 0, right: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 44}}>
-        <div style={{position: 'relative', width: 430, height: 430}}>
-          <svg width="430" height="430" viewBox="0 0 430 430" style={{transform: 'rotate(-90deg)'}}>
-            <circle cx="215" cy="215" r="190" fill="none" stroke="#22334D" strokeWidth="18" />
-            <circle cx="215" cy="215" r="190" fill="none" stroke={struck ? T.red : T.teal} strokeWidth="18" strokeDasharray={1194} strokeDashoffset={1194 - ring * 1194} strokeLinecap="round" />
+      <div style={{position: 'absolute', top: 430, left: 0, right: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 36}}>
+        <div style={{position: 'relative', width: 340, height: 340}}>
+          <svg width="340" height="340" viewBox="0 0 340 340" style={{transform: 'rotate(-90deg)'}}>
+            <circle cx="170" cy="170" r="150" fill="none" stroke="#22334D" strokeWidth="16" />
+            <circle cx="170" cy="170" r="150" fill="none" stroke={struck ? T.red : T.teal} strokeWidth="16" strokeDasharray={942} strokeDashoffset={942 - ring * 942} strokeLinecap="round" />
           </svg>
-          <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: FONT, fontWeight: 850, fontSize: 210, color: struck ? T.red : T.teal, textShadow: '0 0 70px rgba(18,226,163,0.35)'}}>{shown}<span style={{fontSize: 84, color: T.text}}>/15</span></div>
+          <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: FONT, fontWeight: 850, fontSize: 165, color: struck ? T.red : T.teal, textShadow: '0 0 70px rgba(0,245,212,0.35)'}}>{shown}<span style={{fontSize: 66, color: T.text}}>/15</span></div>
         </div>
         <Dots frame={frame} />
       </div>
@@ -108,7 +108,7 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
   }
   if (id === 'scene-02') {
     return (
-      <div style={{position: 'absolute', top: 540, left: 90, right: 90, display: 'flex', flexDirection: 'column', gap: 26}}>
+      <div style={{position: 'absolute', top: 470, left: 90, right: 90, display: 'flex', flexDirection: 'column', gap: 22}}>
         {[1, 2, 3].map((n, i) => {
           const s = sp(frame, 10 + i * 14);
           const token = ((frame + i * 45) % 150) / 150;
@@ -127,7 +127,7 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
   if (id === 'scene-03') {
     const lens = [92, 74, 85, 66, 95, 78, 88, 70, 90, 82, 76, 93, 68, 86, 80];
     return (
-      <div style={{position: 'absolute', top: 500, left: 110, right: 110, display: 'flex', flexDirection: 'column', gap: 17}}>
+      <div style={{position: 'absolute', top: 450, left: 110, right: 110, display: 'flex', flexDirection: 'column', gap: 13}}>
         {lens.map((len, i) => {
           const s = sp(frame, 12 + i * 6);
           const w = interpolate(s, [0, 1], [2, len], clamp);
@@ -146,7 +146,7 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
     const s = sp(frame, 8);
     const lines = ['Andon Labs', 'AI SAFETY RESEARCH FIRM', 'as The Decoder reported'];
     return (
-      <div style={{position: 'absolute', top: 520, left: 0, right: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 38}}>
+      <div style={{position: 'absolute', top: 560, left: 0, right: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 38}}>
         <div style={{position: 'relative', width: 780, transform: `scale(${pulse})`}}>
           <div style={{position: 'absolute', inset: -40, borderRadius: 60, border: `3px solid rgba(245,166,35,${0.25 + 0.15 * Math.sin(frame / 20)})`}} />
           <div style={{background: T.panel, border: `3px solid ${T.amber}`, borderRadius: 44, padding: '64px 56px', textAlign: 'center', opacity: interpolate(s, [0, 0.35], [0, 1], clamp), transform: `translateY(${(1 - s) * 70}px)`}}>
@@ -164,7 +164,7 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
     const zx = 910, zy = 470, totalLen = 1180;
     const marker = sp(frame, Math.round(frames * 0.64));
     return (
-      <div style={{position: 'absolute', top: 500, left: 0, right: 0}}>
+      <div style={{position: 'absolute', top: 450, left: 0, right: 0}}>
         <svg width="1080" height="620" viewBox="0 0 1080 620">
           <path d="M110 60 V500 H980" fill="none" stroke="#33465E" strokeWidth="6" />
           <path d="M130 90 L360 210 L560 330 L730 470 L970 470" fill="none" stroke={T.teal} strokeWidth="14" strokeLinecap="round" strokeDasharray={totalLen} strokeDashoffset={totalLen - prog * totalLen} />
@@ -179,9 +179,15 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
   const z = sp(frame, 6);
   const brandOp = interpolate(frame, [frames * 0.72, frames * 0.92], [0, 1], clamp);
   return (
-    <div style={{position: 'absolute', top: 470, left: 0, right: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 36}}>
-      <div style={{fontFamily: FONT, fontWeight: 900, fontSize: 540, lineHeight: 1, color: T.text, opacity: interpolate(z, [0, 0.3], [0, 1], clamp), transform: `scale(${0.7 + 0.3 * z})`, textShadow: `0 0 90px rgba(18,226,163,0.30)`}}>0</div>
-      <Dots frame={frame} cols={15} dim />
+    <div style={{position: 'absolute', top: 420, left: 0, right: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 34}}>
+      <div style={{fontFamily: FONT, fontWeight: 900, fontSize: 400, lineHeight: 1, color: T.text, opacity: interpolate(z, [0, 0.3], [0, 1], clamp), transform: `scale(${0.7 + 0.3 * z})`, textShadow: `0 0 90px rgba(0,245,212,0.30)`}}>0</div>
+      <div style={{display: 'flex', gap: 12, justifyContent: 'center'}}>
+        {Array.from({length: 15}).map((_, i) => {
+          const s2 = sp(frame, 10 + i * 3);
+          const wave = 0.35 + 0.3 * (0.5 + 0.5 * Math.sin((frame - i * 3) / 14));
+          return <div key={i} style={{width: 46, height: 46, borderRadius: 23, border: `3px solid ${T.red}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: FONT, fontSize: 24, fontWeight: 800, color: T.red, opacity: wave * interpolate(s2, [0, 0.3], [0, 1], clamp)}}>×</div>;
+        })}
+      </div>
       <div style={{fontFamily: FONT, fontWeight: 800, fontSize: 42, color: T.teal, opacity: brandOp}}>Randomly Wired — verified technology, clearly explained</div>
     </div>
   );

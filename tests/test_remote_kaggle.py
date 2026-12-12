@@ -259,6 +259,10 @@ class KaggleControllerTests(unittest.TestCase):
         self.assertIn("production_manifest.json", agent)
         self.assertIn("Do not publish", agent)
         self.assertIn("text only", agent)
+        self.assertIn("givemotion", agent)
+        from video.remote.opencode_worker import OPENCODE_ENGINES
+
+        self.assertIn("givemotion", OPENCODE_ENGINES)
 
     def test_build_kernel_script_validates_inputs(self):
         with self.assertRaises(ValueError):
