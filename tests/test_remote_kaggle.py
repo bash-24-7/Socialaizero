@@ -77,6 +77,11 @@ class KaggleControllerTests(unittest.TestCase):
         result = controller.launch(JOB_ID)
         self.assertEqual(seen["kwargs"]["headers"]["Authorization"], "Bearer KGAT-fake-token")
         self.assertNotIn("auth", seen["kwargs"])
+        self.assertNotIn("files", seen["kwargs"])
+        payload = seen["kwargs"]["json"]
+        self.assertEqual(payload["slug"], f"testuser/socialai-job-{'a' * 32}")
+        self.assertEqual(payload["newTitle"], f"socialai job {'a' * 32}")
+        self.assertIn(JOB_ID, payload["text"])
         self.assertEqual(result["state"], "queued")
 
     def test_access_token_without_username_cannot_launch(self):
@@ -114,8 +119,11 @@ class KaggleControllerTests(unittest.TestCase):
         config = _config(api_key="", access_token="KGAT-fake", secrets_dataset="testuser/socialai-secrets")
         controller = KaggleController(config, session=FakeSession(handler))
         controller.launch(JOB_ID)
-        metadata = json.loads(seen["kwargs"]["data"]["metadata"])
-        self.assertEqual(metadata["dataset_sources"], ["testuser/socialai-secrets"])
+        # Token-mode push is JSON; legacy mode embeds metadata in form data.
+        self.assertEqual(
+            seen["kwargs"]["json"]["datasetDataSources"],
+            ["testuser/socialai-secrets"],
+        )
         with self.assertRaisesRegex(ValueError, "kaggle_secrets_dataset_invalid"):
             KaggleController(
                 _config(secrets_dataset="not-a-dataset-ref"),

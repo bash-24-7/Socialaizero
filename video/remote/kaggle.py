@@ -333,6 +333,10 @@ class KaggleController:
             headers = dict(kwargs.pop("headers", {}) or {})
             headers["Authorization"] = f"Bearer {token}"
             auth_kwargs["headers"] = headers
+            if method.upper() == "POST" and not any(
+                name in kwargs for name in ("json", "data", "files")
+            ):
+                auth_kwargs["json"] = {}
         else:
             auth_kwargs["auth"] = (
                 (self.config.username or "").strip(),
@@ -346,8 +350,9 @@ class KaggleController:
             **kwargs,
         )
         if int(getattr(response, "status_code", 0) or 0) >= 400:
+            detail = str(getattr(response, "text", "") or "")[:200]
             raise RuntimeError(
-                f"Kaggle API HTTP {response.status_code} for {method} {path.split('/')[0]}"
+                f"Kaggle API HTTP {response.status_code} for {method} {path.split('/')[0]} {detail}".rstrip()
             )
         return response
 
@@ -384,22 +389,56 @@ class KaggleController:
             "competition_sources": [],
             "model_sources": [],
         }
-        response = self._request(
-            "POST",
-            "kernels/push",
-            timeout=180,
-            data={"metadata": json.dumps(metadata)},
-            files={"script": ("kernel.py", script.encode("utf-8"), "text/x-python")},
-        )
+        if self._access_token():
+            # The KGAT token API parses kernels/push as JSON (multipart
+            # form gets HTTP 400); legacy Basic auth keeps multipart.
+            # Kaggle derives the kernel slug from newTitle, so the title
+            # is the slug words to keep later status lookups stable.
+            response = self.session.request(
+                "POST",
+                f"{API_BASE}/kernels/push",
+                headers={"Authorization": f"Bearer {self._access_token()}"},
+                json={
+                    "slug": metadata["id"],
+                    "newTitle": slug.replace("-", " "),
+                    "text": script,
+                    "language": "python",
+                    "kernelType": "script",
+                    "isPrivate": True,
+                    "enableGpu": False,
+                    "enableInternet": True,
+                    "datasetDataSources": metadata["dataset_sources"],
+                    "competitionDataSources": [],
+                    "kernelDataSources": [],
+                    "modelDataSources": [],
+                },
+                timeout=180,
+            )
+            if int(getattr(response, "status_code", 0) or 0) >= 400:
+                detail = str(getattr(response, "text", "") or "")[:200]
+                raise RuntimeError(
+                    f"Kaggle API HTTP {response.status_code} for POST kernels {detail}".rstrip()
+                )
+        else:
+            response = self._request(
+                "POST",
+                "kernels/push",
+                timeout=180,
+                data={"metadata": json.dumps(metadata)},
+                files={"script": ("kernel.py", script.encode("utf-8"), "text/x-python")},
+            )
         payload = {}
         try:
             payload = response.json() or {}
         except Exception:
             payload = {}
+        ref = payload.get("ref") or ""
+        if isinstance(ref, str) and ref.startswith("/code/"):
+            ref = ref[len("/code/"):]
         return {
             "name": slug,
             "state": "queued",
-            "ref": payload.get("ref"),
+            "ref": ref or payload.get("ref"),
             "url": payload.get("url"),
         }
 
@@ -407,9 +446,18 @@ class KaggleController:
         """Diagnostic kernel status (phone job state itself lives in R2)."""
         slug = kernel_slug_for_job(job_id)
         username = self._username_for_ref()
-        response = self._request(
-            "GET", f"kernels/status/{username}/{slug}", timeout=30
-        )
+        if self._access_token():
+            # Token API: GET kernels/status?userName=&kernelSlug=
+            response = self._request(
+                "GET",
+                "kernels/status",
+                timeout=30,
+                params={"userName": username, "kernelSlug": slug},
+            )
+        else:
+            response = self._request(
+                "GET", f"kernels/status/{username}/{slug}", timeout=30
+            )
         try:
             payload = response.json() or {}
         except Exception:

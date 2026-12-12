@@ -209,13 +209,21 @@ def cmd_prepare(args):
 
 
 def _token_controller(username, args):
+    dataset = str(os.environ.get("KAGGLE_SECRETS_DATASET") or "").strip()
+    if not dataset:
+        try:
+            import secrets_loader
+
+            dataset = str(secrets_loader.get_secret("KAGGLE_SECRETS_DATASET") or "").strip()
+        except Exception:
+            dataset = ""
     return KaggleController(KaggleConfig(
         username=username,
         api_key="",
         repo_url=getattr(args, "repo_url", DEFAULT_REPO_URL),
         branch=getattr(args, "branch", "main"),
         access_token=load_access_token(),
-        secrets_dataset=str(os.environ.get("KAGGLE_SECRETS_DATASET") or "").strip(),
+        secrets_dataset=dataset,
     ))
 
 
@@ -253,8 +261,12 @@ def cmd_status(args):
     ref = kernel_ref(args.job_id, username)
     if load_access_token() and not legacy_credentials_present():
         try:
+            _owner, _slug = ref.split("/", 1)
             response = _token_controller(username, args)._request(
-                "GET", f"kernels/status/{ref}", timeout=30
+                "GET",
+                "kernels/status",
+                timeout=30,
+                params={"userName": _owner, "kernelSlug": _slug},
             )
             print((response.text or "")[-2000:])
         except Exception as error:
