@@ -31,11 +31,10 @@ Select all squares containing a duck:</body></html>
 
 class DuckDuckGoChallengeTests(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(
-            web_search, "_search_feed_fallback", return_value=[]
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for target in ("_search_feed_fallback", "_search_ddgs"):
+            patcher = mock.patch.object(web_search, target, return_value=[])
+            patcher.start()
+            self.addCleanup(patcher.stop)
     def test_http200_results_still_parse(self):
         fake = _FakeResponse(DDG_HTML, status_code=200)
         with mock.patch.object(web_search, "_get_with_retries", return_value=fake):
@@ -68,11 +67,10 @@ BING_RSS = """
 
 class BingFallbackTests(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(
-            web_search, "_search_feed_fallback", return_value=[]
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for target in ("_search_feed_fallback", "_search_ddgs"):
+            patcher = mock.patch.object(web_search, target, return_value=[])
+            patcher.start()
+            self.addCleanup(patcher.stop)
     def _routing_fake(self, ddg_response):
         def fake(url, **kwargs):
             if "bing.com" in url:
@@ -114,6 +112,57 @@ class BingFallbackTests(unittest.TestCase):
         with mock.patch.object(web_search, "_get_with_retries", side_effect=fake):
             with self.assertRaisesRegex(RuntimeError, "rate limit"):
                 web_search.search_web("ai news")
+
+
+class DDGSProviderTests(unittest.TestCase):
+    def _fake_ddgs_module(self):
+        import types
+
+        class _FakeDDGS:
+            def __init__(self, timeout=None):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def text(self, query, max_results=5):
+                return [{
+                    "title": "pydantic-ai 2.76.0 on Python PyPI",
+                    "href": "https://pypi.org/project/pydantic-ai/",
+                    "body": "Release notes and project links.",
+                }]
+
+        module = types.ModuleType("ddgs")
+        module.DDGS = _FakeDDGS
+        return module
+
+    def test_ddgs_provider_maps_results(self):
+        import sys
+
+        with mock.patch.dict(sys.modules, {"ddgs": self._fake_ddgs_module()}):
+            results = web_search._search_ddgs("pydantic ai 2.76.0", 5)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["url"], "https://pypi.org/project/pydantic-ai/")
+        self.assertEqual(results[0]["snippet"], "Release notes and project links.")
+
+    def test_ddgs_fallback_used_when_ddg_challenged(self):
+        fake = _FakeResponse(CHALLENGE_HTML, status_code=202)
+        with mock.patch.object(
+                web_search, "_get_with_retries", return_value=fake), \
+             mock.patch.object(
+                 web_search, "_search_ddgs",
+                 return_value=[{
+                     "title": "pydantic-ai 2.76.0 on Python PyPI",
+                     "url": "https://pypi.org/project/pydantic-ai/",
+                     "snippet": "Release notes.",
+                 }]), \
+             mock.patch.object(web_search, "_search_feed_fallback", return_value=[]):
+            results = web_search.search_web("pydantic ai 2.76.0 release")
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["url"], "https://pypi.org/project/pydantic-ai/")
 
 
 class FeedFallbackTests(unittest.TestCase):

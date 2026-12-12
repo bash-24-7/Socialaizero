@@ -5,6 +5,15 @@ requests==2.34.2
 python-dotenv==1.2.4
 Pillow==13.0.0
 
+# Optional search provider (research/web_search.py imports it lazily;
+# absent = feed/Bing fallbacks only): ddgs + a locally built primp.
+# On Termux/Python 3.14, pip's primp wheel is broken (abi3 symbol
+# error); primp must be built with maturin against the system Python
+# (ANDROID_API_LEVEL=28 maturin build --interpreter python3.14, no
+# abi3 feature) and ddgs installed --no-deps. lxml comes from the
+# Termux python-lxml apt package. Do not add ddgs to pip installs
+# blindly on Termux - it will fail without that local primp build.
+
 # System-level prerequisites (NOT pip packages):
 #   - tesseract (with eng language data)  -> OCR
 #   - Shizuku + rish at ~/bin/rish        -> Android screen capture / input

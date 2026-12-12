@@ -397,6 +397,9 @@ def search_web(query, limit=5, after_date=None, *, session=None, max_attempts=3)
         merged = []
         seen_urls = set()
         for fallback in (
+            lambda: _search_ddgs(
+                query, limit, session=session, max_attempts=max_attempts
+            ),
             lambda: _search_feed_fallback(
                 query, limit, session=session, max_attempts=max_attempts
             ),
@@ -426,6 +429,40 @@ def search_web(query, limit=5, after_date=None, *, session=None, max_attempts=3)
         result.pop("_published", None)
 
     print(f"Found {len(results)} search results.", flush=True)
+    return results
+
+
+def _search_ddgs(query, limit, session=None, max_attempts=3):
+    """Search via the optional ``ddgs`` package (browser-fingerprint HTTP).
+
+    DuckDuckGo's HTML endpoint rate-limits this egress IP with HTTP 202
+    bot challenges; ddgs (primp impersonation) still returns results.
+    Optional dependency: absent/broken installs degrade to [] so the
+    feed/Bing fallbacks below remain the safety net. ``session`` and
+    ``max_attempts`` are accepted for signature symmetry with the other
+    providers and ignored (ddgs manages its own client/retries).
+    """
+    try:
+        from ddgs import DDGS
+    except Exception:
+        return []
+    try:
+        with DDGS(timeout=20) as client:
+            rows = client.text(query, max_results=int(limit)) or []
+    except Exception:
+        return []
+    results = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        url = row.get("href") or row.get("link") or ""
+        if not url.startswith(("http://", "https://")):
+            continue
+        results.append({
+            "title": row.get("title") or "",
+            "url": url,
+            "snippet": (row.get("body") or "").strip(),
+        })
     return results
 
 
