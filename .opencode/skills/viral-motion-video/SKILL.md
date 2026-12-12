@@ -24,5 +24,6 @@ Every stage returns strict JSON and receives at most two repairs for JSON or val
 - Meta caption has 1-2 non-empty lines under 220 characters without hashtags in the body. Use 5-8 unique relevant hashtags.
 - Supplied hero images are reused without another Cloudflare call in job mode. Remotion is the renderer, not a text-to-video model. Generated code is never executed.
 - Actual TTS durations are measured before final scene timing. Never compress voice to fit. Duration or validation failure stops the job.
+- Laser Arcade Nights palette for every video: background `#101020`, neon mint `#12E2A3`, cyan `#2CE8F5`, magenta `#FF006E`, amber `#FFBE0B`. Derive all graphics/text/charts/glows from it (genuine source imagery excepted).
 
 The current renderer consumes flat fields in `JOB_DIR/script.json`. The version-2 storyboard is additional structured production data and does not replace the existing candidate schema.

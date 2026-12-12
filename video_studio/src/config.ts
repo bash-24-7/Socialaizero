@@ -3,15 +3,20 @@ export const FPS = Number(process.env.REMOTION_FPS) || 30;
 export const WIDTH = 1080;
 export const HEIGHT = 1920;
 
+// Laser Arcade Nights palette (every video): bg #101020, neon mint
+// #12E2A3, cyan #2CE8F5, magenta #FF006E, amber #FFBE0B. Panel/muted
+// neutrals are derived tints of the background for legibility.
 export const C = {
-  bg: '#06080D',
-  panel: '#0F1520',
-  panelLine: '#1E2938',
+  bg: '#101020',
+  panel: '#171733',
+  panelLine: '#2CE8F5',
   text: '#F5F8FB',
   muted: '#8FA0B5',
-  accent: '#00F5D4',
+  accent: '#12E2A3',
   slate: '#51627A',
-  xBlue: '#1D9BF0',
+  xBlue: '#2CE8F5',
+  magenta: '#FF006E',
+  gold: '#FFBE0B',
 } as const;
 
 export const FONT =

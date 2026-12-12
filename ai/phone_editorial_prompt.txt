@@ -31,3 +31,6 @@ charts for every supported number), seecode diagram, or anima-style
 character motion - and state the audio direction: Pocket TTS narration
 tone/pace, calm lofi music mood, and any SFX cues (never over narration
 words). On-screen text may use only verified facts and numbers.
+Apply the Laser Arcade Nights palette (#101020 background, #12E2A3 mint,
+#2CE8F5 cyan, #FF006E magenta, #FFBE0B amber) to visual_direction in
+every brief.

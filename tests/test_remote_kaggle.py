@@ -200,6 +200,11 @@ class KaggleControllerTests(unittest.TestCase):
             "factory process",
             "anima-style",
             "company-reported",
+            "#101020",
+            "#12E2A3",
+            "#2CE8F5",
+            "#FF006E",
+            "#FFBE0B",
         ):
             self.assertIn(needle, VIDEO_DIRECTION)
         root = Path(__file__).resolve().parents[1]
@@ -213,6 +218,12 @@ class KaggleControllerTests(unittest.TestCase):
         editorial = (root / "ai" / "phone_editorial_prompt.txt").read_text(encoding="utf-8")
         self.assertIn("Pocket TTS", editorial)
         self.assertIn("tiny-charts", editorial)
+        self.assertIn("#12E2A3", editorial)
+        studio_theme = (root / "video_studio" / "src" / "config.ts").read_text(encoding="utf-8")
+        self.assertIn("#101020", studio_theme)
+        self.assertIn("#FF006E", studio_theme)
+        job_short = (root / "video_studio" / "src" / "JobShort.tsx").read_text(encoding="utf-8")
+        self.assertIn("#FFBE0B", job_short)
 
     def test_codespaces_agent_workspace_present(self):
         root = Path(__file__).resolve().parents[1]

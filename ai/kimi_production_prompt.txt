@@ -7,6 +7,8 @@ Evidence rules:
 - Numbers in stats/comparison must occur in the captured post. Do not use research-only numbers there.
 - Narration must contain no URLs or @mentions. Illustrative visuals must not be presented as genuine footage.
 
+Visual palette (Laser Arcade Nights — every video): background #101020, primary neon mint #12E2A3, cyan #2CE8F5, magenta accent #FF006E, amber highlight #FFBE0B. Derive scene visuals, on-screen text, highlights, charts and glows from this palette only (genuine source imagery excepted).
+
 Stage contracts:
 1. editorial_brief: produce story_brief with summary, why_it_matters, what_is_new, audience_value, editorial_angle, factual_limitations, video_concept; exactly five title_options; exactly three hook_options; recommended_title and recommended_hook selected from those lists; selection_reason. Titles are accurate and under 55 characters, with no hashtags or undelivered clickbait. Hooks contain 3-5 words and no greeting.
 2. narration_and_storyboard: use the selected title/hook. Produce flat fields hook, hero_prompt, narration {s1..s5}, stats, comparison, takeaway, key_point, broll_query, outro_line, and production. Narration totals 75-140 words with all five scenes non-empty. Takeaway has *highlight* markers and at most 12 words. If no source numbers exist, stats=[] and comparison=null with a useful key_point.
