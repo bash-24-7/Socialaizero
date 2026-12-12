@@ -865,6 +865,29 @@ class QueryBuilderTests(unittest.TestCase):
         queries = xc.build_queries(config, max_queries=2)
         self.assertEqual(queries, ["ai model", "llm release"])
 
+    def test_queries_shortened_to_few_significant_words(self):
+        config = {
+            "primary_query": "one two three four five six seven eight",
+            "alternatives": ["alpha beta gamma delta epsilon zeta"],
+        }
+        queries = xc.build_queries(config)
+        self.assertEqual(
+            queries,
+            ["one two three four five", "alpha beta gamma delta epsilon"],
+        )
+        for query in queries:
+            self.assertLessEqual(len(query.split()), xc.MAX_QUERY_WORDS)
+
+    def test_search_shows_no_results_detection(self):
+        no_results = (
+            '<hierarchy><node text="No results found" bounds="[0,200][1080,300]"/>'
+            "</hierarchy>"
+        )
+        self.assertTrue(xc._search_shows_no_results(no_results))
+        self.assertFalse(xc._search_shows_no_results(VALID_XML))
+        self.assertFalse(xc._search_shows_no_results(""))
+        self.assertFalse(xc._search_shows_no_results(None))
+
     def test_default_topics_cover_configured_categories(self):
         from screen_analyzer import CATEGORIES
         configured = {t["topic"] for t in xc.DEFAULT_TOPICS}

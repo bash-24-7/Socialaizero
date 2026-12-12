@@ -2209,15 +2209,24 @@ def expand_x_post_and_capture(candidate, screenshot_path=None, dry_run=True):
 
 
 def expand_x_post_control(control, post=None):
-    """Tap the exact ``Show more`` control via fresh XML evidence.
+    """Tap the exact ``Show more`` control of one selected post.
 
-    XML-only: a fresh hierarchy is acquired via ``capture_ui_hierarchy`` and
-    the control is matched with ``xml_automation.find_nodes`` by exact text.
-    Coordinates are never trusted blindly — they are recomputed from the
-    matched node's [left,top][right,bottom] bounds on the fresh snapshot,
-    display-bounds validated, and tapped through ``_guarded_input``. A fresh
-    hierarchy is captured afterward for the expanded state. ``View more`` and
-    ambiguous matches are never tapped (fail closed).
+    XML-first: a fresh hierarchy is acquired via
+    ``capture_ui_hierarchy`` and matched with
+    ``xml_automation.find_nodes`` by exact text. Coordinates are
+    recomputed from the matched node's bounds on the fresh snapshot,
+    display-bounds validated, and tapped through ``_guarded_input``.
+    ``View more`` is never tapped (fail closed).
+
+    Results screens routinely show several posts, so ambiguity is
+    resolved only with caller-vetted bounds (the OCR/hierarchy control
+    detected for the selected post): the nearest exact match within a
+    small distance wins. When X renders the control inline inside the
+    post text node there is no separate XML node at all — then the
+    vetted control bounds themselves are display-validated and tapped,
+    and expansion is verified on a fresh hierarchy (no exact or
+    inline-trailing Show more remains at the tapped point). Other
+    posts' controls elsewhere on screen do not block expansion.
     """
     from xml_automation import find_nodes, parse_hierarchy
 
@@ -2226,29 +2235,114 @@ def expand_x_post_control(control, post=None):
     if control.get("text") != "Show more":
         raise ValueError("Only the exact Show more control may be expanded")
 
+    def _control_bounds():
+        raw = control.get("bounds")
+        if isinstance(raw, (list, tuple)) and len(raw) == 4:
+            try:
+                values = tuple(int(v) for v in raw)
+            except (TypeError, ValueError):
+                return None
+            if values[2] > values[0] and values[3] > values[1]:
+                return values
+            return None
+        if isinstance(raw, str):
+            match = re.search(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", raw)
+            if match:
+                values = tuple(int(v) for v in match.groups())
+                if values[2] > values[0] and values[3] > values[1]:
+                    return values
+                return None
+        try:
+            values = (
+                int(control["left"]), int(control["top"]),
+                int(control["right"]), int(control["bottom"]),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+        if values[2] <= values[0] or values[3] <= values[1]:
+            return None
+        return values
+
     def _expand_once():
         hierarchy = capture_ui_hierarchy()
         if not isinstance(hierarchy, str) or not hierarchy.strip():
             raise RuntimeError("Fresh hierarchy unavailable for Show more match")
         nodes = parse_hierarchy(hierarchy)
         matches = find_nodes(nodes, text="Show more", exact_text=True)
-        if len(matches) != 1:
+        bounds = _control_bounds()
+        node = None
+        if len(matches) == 1:
+            node = matches[0]
+        elif bounds is not None:
+            cx = (bounds[0] + bounds[2]) / 2
+            cy = (bounds[1] + bounds[3]) / 2
+            nearest = None
+            nearest_dist = None
+            for match_node in matches:
+                if match_node.right <= match_node.left or match_node.bottom <= match_node.top:
+                    continue
+                dist = ((match_node.center_x - cx) ** 2
+                        + (match_node.center_y - cy) ** 2) ** 0.5
+                if nearest_dist is None or dist < nearest_dist:
+                    nearest, nearest_dist = match_node, dist
+            if nearest is not None and nearest_dist <= 160:
+                node = nearest
+            # No near exact match: fall through to the vetted-bounds
+            # tap below (inline control has no separate XML node).
+        else:
             raise RuntimeError(
                 "Fresh Show more verification failed: expected exactly one "
                 f"matching control, found {len(matches)}. Refusing to tap."
             )
-        node = matches[0]
-        if node.right <= node.left or node.bottom <= node.top:
-            raise RuntimeError("Show more node has invalid (empty) bounds")
-        x = round(node.center_x)
-        y = round(node.center_y)
+        if node is not None:
+            if node.right <= node.left or node.bottom <= node.top:
+                raise RuntimeError("Show more node has invalid (empty) bounds")
+            x = round(node.center_x)
+            y = round(node.center_y)
+            with Image.open(capture_screen()) as image:
+                width, height = image.size
+                image.verify()
+            if not node.is_within_display(width, height):
+                raise RuntimeError(
+                    "Show more node bounds are outside the current display: "
+                    f"bounds={node.bounds}"
+                )
+            if not (0 <= x < width and 0 <= y < height):
+                raise ValueError(
+                    "Show more coordinates are outside the screenshot"
+                )
+            tap_at_coordinates(x, y)
+            time.sleep(2)
+            expanded_hierarchy = capture_ui_hierarchy()
+            expanded_nodes = parse_hierarchy(expanded_hierarchy or "")
+            still_present = [
+                n for n in find_nodes(expanded_nodes, text="Show more",
+                                      exact_text=True)
+                if ((n.center_x - x) ** 2 + (n.center_y - y) ** 2) ** 0.5 <= 80
+            ]
+            if still_present:
+                raise RuntimeError(
+                    "Show more still present after tap; expansion failed."
+                )
+            return {
+                "screenshot": capture_screen(),
+                "hierarchy": expanded_hierarchy,
+                "control": node.normalized(),
+                "tapped_coordinates": [x, y],
+            }
+        # Inline control: no separate XML node exists, so tap the
+        # caller-vetted bounds (OCR word boxes for this exact post,
+        # tail-matched by the caller) after display validation.
+        left, top, right, bottom = bounds
+        x = round((left + right) / 2)
+        y = round((top + bottom) / 2)
         with Image.open(capture_screen()) as image:
             width, height = image.size
             image.verify()
-        if not node.is_within_display(width, height):
+        if not (0 <= left and 0 <= top and right <= width and bottom <= height):
             raise RuntimeError(
-                "Show more node bounds are outside the current display: "
-                f"bounds={node.bounds}"
+                "Show more control bounds are outside the current display: "
+                f"bounds=[{left},{top}][{right},{bottom}]"
             )
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError(
@@ -2258,16 +2352,23 @@ def expand_x_post_control(control, post=None):
         time.sleep(2)
         expanded_hierarchy = capture_ui_hierarchy()
         expanded_nodes = parse_hierarchy(expanded_hierarchy or "")
-        still_present = find_nodes(expanded_nodes, text="Show more",
-                                   exact_text=True)
-        if still_present:
-            raise RuntimeError(
-                "Show more still present after tap; expansion failed."
-            )
+        for expanded_node in expanded_nodes:
+            if not (expanded_node.left <= x < expanded_node.right
+                    and expanded_node.top <= y < expanded_node.bottom):
+                continue
+            text = (expanded_node.text or expanded_node.desc or "").strip().lower()
+            if text == "show more" or text.endswith("show more"):
+                raise RuntimeError(
+                    "Show more still present after tap; expansion failed."
+                )
         return {
             "screenshot": capture_screen(),
             "hierarchy": expanded_hierarchy,
-            "control": node.normalized(),
+            "control": {
+                "text": "Show more",
+                "left": left, "top": top, "right": right, "bottom": bottom,
+                "source": control.get("source"),
+            },
             "tapped_coordinates": [x, y],
         }
 

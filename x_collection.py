@@ -66,6 +66,9 @@ MIN_TARGET_CANDIDATES = _env_int("X_MIN_TARGET_CANDIDATES", 3)
 MAX_TOTAL_CANDIDATES = _env_int("X_MAX_TOTAL_CANDIDATES", 10)
 MAX_UNCHANGED_SCREENS = _env_int("X_MAX_UNCHANGED_SCREENS", 2)
 MAX_SEARCH_RETRIES = _env_int("X_MAX_SEARCH_RETRIES", 2)
+# Queries stay short and relevant: cap each search to a few significant
+# words instead of forwarding long topic/headline phrases to X search.
+MAX_QUERY_WORDS = _env_int("X_MAX_QUERY_WORDS", 5)
 
 # Bounded post-scroll search-chrome reverification. A scrolled X screen can
 # transiently lose its query/tab evidence while the UI settles. Every retry
@@ -174,7 +177,12 @@ def topic_terms(topic_name, extra_terms=None):
 
 
 def build_queries(topic_config, max_queries=None):
-    """Primary query first, then bounded meaning-preserving alternatives."""
+    """Primary query first, then bounded meaning-preserving alternatives.
+
+    Queries are capped to ``MAX_QUERY_WORDS`` significant words so each
+    X search stays short and relevant instead of forwarding long topic
+    or headline phrases.
+    """
     if max_queries is None:
         max_queries = MAX_QUERIES_PER_TOPIC
     queries = []
@@ -184,11 +192,38 @@ def build_queries(topic_config, max_queries=None):
         if not isinstance(query, str):
             continue
         cleaned = " ".join(query.split())
+        words = cleaned.split()
+        if len(words) > MAX_QUERY_WORDS:
+            cleaned = " ".join(words[:MAX_QUERY_WORDS]).strip(" ,")
         if cleaned and cleaned.lower() not in {q.lower() for q in queries}:
             queries.append(cleaned)
         if len(queries) >= max_queries:
             break
     return queries
+
+
+_NO_RESULTS_PHRASES = (
+    "no results found",
+    "try a different search",
+    "try different keywords",
+    "nothing found",
+)
+
+
+def _search_shows_no_results(xml):
+    """True when a verified search screen explicitly shows no results.
+
+    A no-results screen must skip straight to the next query: retrying
+    navigation or tapping Latest on an empty result set only burns the
+    collection budget. An absent/empty hierarchy is NOT evidence of a
+    no-results screen (loading races stay on the normal bounded path).
+    """
+    if not isinstance(xml, str) or not xml.strip():
+        return False
+    texts = " ".join(
+        re.findall(r'(?:text|content-desc)="([^"]*)"', xml)
+    ).lower()
+    return any(phrase in texts for phrase in _NO_RESULTS_PHRASES)
 
 
 def parse_display_age_seconds(timestamp_display):
@@ -1114,7 +1149,9 @@ def run_collection_session(
             report["queries_attempted"].append({"topic": topic, "query": query})
 
             # Navigate with bounded retries; a failed query never
-            # corrupts the session.
+            # corrupts the session. A navigation timeout (no verified
+            # results screen appeared) skips straight to the next query
+            # instead of burning the remaining retries on a dead search.
             opened = None
             for attempt in range(MAX_SEARCH_RETRIES + 1):
                 try:
@@ -1126,6 +1163,8 @@ def run_collection_session(
                         f"search navigation failed ({query}): "
                         f"{type(error).__name__}: {str(error)[:200]}"
                     )
+                    if "SEARCH_NAVIGATION_FAILED" in str(error):
+                        break
                     time.sleep(1)
             if opened is None:
                 continue
@@ -1133,6 +1172,18 @@ def run_collection_session(
                 report["errors"].append(
                     "SEARCH_NAVIGATION_FAILED: unverified search screen "
                     f"for query {query!r}; no posts collected."
+                )
+                continue
+            if _search_shows_no_results(opened.get("hierarchy")):
+                # Explicit no-results screen: skip this search now and
+                # move straight to the next query - no Latest tap, no
+                # retries, no collection from an empty result set.
+                report["search_skipped_no_results"] = (
+                    report.get("search_skipped_no_results", 0) + 1
+                )
+                report["errors"].append(
+                    f"search skipped (no results) for query {query!r}; "
+                    "moving to next search."
                 )
                 continue
 
@@ -1568,13 +1619,29 @@ def run_collection_session(
                     # Preserve the region that produced this screen's XML
                     # before any expansion/capture can replace the post.
                     _evidence_region = dict(post.get("screen_region") or {})
+                    # Relevance gate for expansion: only tap "Show more"
+                    # (inline or via full-post capture) on posts whose
+                    # visible text already screens relevant. Irrelevant
+                    # truncated posts are skipped here and rejected by
+                    # the authoritative screening below, saving device
+                    # time for the next relevant search result.
+                    _prelim_screening = classify_text(post.get("text") or "")
+                    _relevant_prelim = (
+                        _prelim_screening["relevance_score"] >= pd.THRESHOLD
+                        and not _prelim_screening["is_likely_ad"]
+                        and not _prelim_screening["is_likely_spam"]
+                    )
+                    if not _relevant_prelim and post.get("completeness") != "COMPLETE":
+                        report["expansion_skipped_irrelevant"] = (
+                            report.get("expansion_skipped_irrelevant", 0) + 1
+                        )
                     # Single-tap inline "Show more" expansion (XML-first):
                     # when the post is TRUNCATED, tap the verified target
                     # post body exactly once via XML-derived coordinates,
                     # then verify expansion on a fresh hierarchy. An
                     # unresolved control (for example exact standalone X
                     # "View more") has no verified target and is never tapped.
-                    if post.get("completeness") == "TRUNCATED":
+                    if post.get("completeness") == "TRUNCATED" and _relevant_prelim:
                         expansion_hint = post.get("show_more")
                         unresolved_control = (
                             isinstance(expansion_hint, dict)
@@ -1683,7 +1750,11 @@ def run_collection_session(
                                     f"{type(error).__name__}: {str(error)[:150]}"
                                 ]
                     # completion helper cannot weaken identity/completeness.
-                    if complete_fn is not None and post.get("completeness") != "COMPLETE":
+                    if (
+                        complete_fn is not None
+                        and _relevant_prelim
+                        and post.get("completeness") != "COMPLETE"
+                    ):
                         try:
                             captured = complete_fn(post)
                         except Exception as error:

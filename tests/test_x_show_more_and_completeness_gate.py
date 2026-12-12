@@ -126,6 +126,81 @@ class ExpansionRepairTests(unittest.TestCase):
         result, taps = self._expand(pre, _hierarchy(_node(text="body")))
         self.assertIsInstance(result, RuntimeError)
 
+    def test_multiple_show_more_taps_nearest_to_control_bounds(self):
+        # Results screens show many posts: with vetted bounds the nearest
+        # exact control is tapped; other posts' controls may remain.
+        pre = _hierarchy(
+            _node(text="Show more", bounds="[100,200][300,250]",
+                  clickable="true", enabled="true"),
+            _node(text="Show more", bounds="[500,900][700,950]",
+                  clickable="true", enabled="true"),
+        )
+        post = _hierarchy(
+            _node(text="Show more", bounds="[100,200][300,250]",
+                  clickable="true", enabled="true"),
+        )
+        result, taps = self._expand(pre, post)
+        self._assert_ok(result, msg=repr(result))
+        self.assertEqual(taps, [(600, 925)])
+
+    def test_multiple_show_more_without_bounds_refuses(self):
+        pre = _hierarchy(
+            _node(text="Show more", bounds="[100,200][300,250]",
+                  clickable="true", enabled="true"),
+            _node(text="Show more", bounds="[500,900][700,950]",
+                  clickable="true", enabled="true"),
+        )
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(ac, "capture_ui_hierarchy", side_effect=[pre]), \
+             mock.patch.object(ac, "tap_at_coordinates") as tap, \
+             mock.patch.object(ac, "capture_screen",
+                               side_effect=lambda: _blank_png(
+                                   os.path.join(tmp, "s.png"))):
+            with self.assertRaises(RuntimeError):
+                ac.expand_x_post_control({"text": "Show more"}, _post())
+        tap.assert_not_called()
+
+    def test_inline_show_more_taps_vetted_bounds(self):
+        # Inline control: no separate XML node, OCR bounds are the target.
+        pre = _hierarchy(_node(
+            text="A long post body that continues Show more",
+            bounds="[100,800][900,1000]"))
+        post = _hierarchy(_node(
+            text="A long post body that continues with the full ending.",
+            bounds="[100,800][900,1000]"))
+        control = {"text": "Show more", "left": 700, "top": 940,
+                   "right": 880, "bottom": 990, "source": "ocr-inline"}
+        taps = []
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(ac, "capture_ui_hierarchy",
+                               side_effect=[pre, post]), \
+             mock.patch.object(ac, "tap_at_coordinates",
+                               side_effect=lambda x, y: taps.append((x, y))), \
+             mock.patch.object(ac, "capture_screen",
+                               side_effect=lambda: _blank_png(
+                                   os.path.join(tmp, "s.png"))), \
+             mock.patch("android_control.time.sleep"):
+            result = ac.expand_x_post_control(control, _post())
+        self.assertEqual(taps, [(790, 965)])
+        self.assertEqual(result["tapped_coordinates"], [790, 965])
+
+    def test_inline_show_more_still_present_rejects(self):
+        pre = _hierarchy(_node(
+            text="A long post body that continues Show more",
+            bounds="[100,800][900,1000]"))
+        control = {"text": "Show more", "left": 700, "top": 940,
+                   "right": 880, "bottom": 990, "source": "ocr-inline"}
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(ac, "capture_ui_hierarchy",
+                               side_effect=[pre, pre]), \
+             mock.patch.object(ac, "tap_at_coordinates"), \
+             mock.patch.object(ac, "capture_screen",
+                               side_effect=lambda: _blank_png(
+                                   os.path.join(tmp, "s.png"))), \
+             mock.patch("android_control.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                ac.expand_x_post_control(control, _post())
+
 
 class CaptureIsVerifiedGateTests(unittest.TestCase):
     def test_truncated_record_fails_capture_is_verified(self):
