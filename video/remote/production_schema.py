@@ -57,6 +57,8 @@ def _validate_subtitles(scene, violations):
             continue
         if not isinstance(cue["text"], str) or not cue["text"].strip():
             violations.append(f"subtitle_text:{scene.get('scene_id')}:{index}")
+        elif "—" in cue["text"] or "–" in cue["text"]:
+            violations.append(f"subtitle_em_dash:{scene.get('scene_id')}:{index}")
         if not _number(cue["start_seconds"]) or not _number(cue["end_seconds"]):
             violations.append(f"subtitle_time_type:{scene.get('scene_id')}:{index}")
         elif not start <= cue["start_seconds"] < cue["end_seconds"] <= end:
@@ -73,6 +75,13 @@ def _validate_scene(scene, index, cursor, purposes, asset_ids, evidence_ids, vio
     for field in SCENE_TEXT_FIELDS:
         if not isinstance(scene.get(field), str) or not scene[field].strip():
             violations.append(f"scene_{field}:{sid}")
+    # No em/en dashes in spoken or on-screen text (house style: commas,
+    # colons or periods instead). Subtitle cues are checked separately.
+    for field in ("narration", "on_screen_text"):
+        value = scene.get(field)
+        if isinstance(value, str) and ("—" in value or "–" in value):
+            violations.append(f"scene_em_dash:{sid}")
+            break
     for field in SCENE_LIST_FIELDS:
         if not isinstance(scene.get(field), list):
             violations.append(f"scene_{field}_type:{sid}")

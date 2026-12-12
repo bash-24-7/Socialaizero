@@ -96,3 +96,11 @@ Boundaries:
 - Audio: narration via the tools already provisioned in the kernel
   (for example Pocket TTS when installed); music/SFX cues only where
   they do not cover narration words.
+- Never use em dash or en dash characters in narration, on-screen
+  text, subtitles, titles or captions. Use commas, colons or periods.
+- The hook headline must be visible from frame 0 (no blank opening
+  frame), and every scene needs a motion beat at least every
+  3 seconds (camera move, entrance, counter, chart or highlight).
+- The final scene/end card must show an explicit follow instruction
+  for Randomly Wired (for example: Follow Randomly Wired for daily
+  AI news). Never use placeholder handles such as @ChannelName.

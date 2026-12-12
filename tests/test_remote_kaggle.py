@@ -141,6 +141,36 @@ class KaggleControllerTests(unittest.TestCase):
         self.assertIn("/kaggle/input/**/secrets.env", script)
         self.assertIn("UserSecretsClient", script)
 
+    def test_scene_em_dash_rejected_by_schema(self):
+        from video.remote.production_schema import (
+            SCENE_LIST_FIELDS,
+            SCENE_TEXT_FIELDS,
+            _validate_scene,
+        )
+
+        def _scene(narration):
+            scene = {field: "text" for field in SCENE_TEXT_FIELDS}
+            scene.update({
+                "scene_id": "scene-01",
+                "narration": narration,
+                "on_screen_text": "Hello world",
+                "start_seconds": 0, "end_seconds": 7, "duration_seconds": 7,
+                "start_frame": 0, "end_frame": 210,
+                "engine": "remotion", "visual_type": "typography",
+                "camera": "static", "transition_type": "fade",
+                "purpose": "hook",
+            })
+            for field in SCENE_LIST_FIELDS:
+                scene[field] = []
+            return scene
+
+        violations = []
+        _validate_scene(_scene("Hello — world"), 0, 0.0, set(), set(), set(), violations, {"remotion"})
+        self.assertIn("scene_em_dash:scene-01", violations)
+        clean = []
+        _validate_scene(_scene("Hello, world"), 0, 0.0, set(), set(), set(), clean, {"remotion"})
+        self.assertNotIn("scene_em_dash:scene-01", clean)
+
     def test_missing_credentials_fail_closed(self):
         controller = KaggleController(KaggleConfig("", ""), session=FakeSession(lambda *a: None))
         with self.assertRaisesRegex(RuntimeError, "KAGGLE_CREDENTIALS_MISSING"):

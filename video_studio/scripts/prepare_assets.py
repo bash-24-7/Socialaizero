@@ -71,7 +71,7 @@ SCENE_TAIL = 0.30  # breathing room after the last word
 MAX_TOTAL = 45.0
 MIN_TOTAL = 25.0
 
-CHANNEL = os.environ.get("CHANNEL_HANDLE", "@ChannelName")
+CHANNEL = os.environ.get("CHANNEL_HANDLE", "Randomly Wired")
 VOICE = os.environ.get("TTS_VOICE", "en-US-AndrewNeural")
 FALLBACK_VOICES = ["en-US-GuyNeural", "en-US-AriaNeural"]
 RATE = os.environ.get("TTS_RATE", "+12%")  # edge-tts only

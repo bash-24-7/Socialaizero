@@ -43,8 +43,12 @@ VIDEO_DIRECTION = (
     "only - never over narration words. Distinguish company-reported "
     "claims from independently verified results on screen when both exist. "
     "Palette (Laser Arcade Nights, every video): background #101020, "
-    "neon mint #12E2A3, cyan #2CE8F5, magenta #FF006E, amber #FFBE0B — "
-    "derive all graphics, text highlights, charts and glows from it."
+    "neon mint #12E2A3, cyan #2CE8F5, magenta #FF006E, amber #FFBE0B: "
+    "derive all graphics, text highlights, charts and glows from it. "
+    "No em dashes in narration or on-screen text. Hook headline visible "
+    "from frame 0, a motion beat at least every 3 seconds, and the final "
+    "scene must end with a follow instruction (Follow Randomly Wired "
+    "for daily AI news) shown on screen."
 )
 
 

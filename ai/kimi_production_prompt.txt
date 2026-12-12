@@ -9,6 +9,12 @@ Evidence rules:
 
 Visual palette (Laser Arcade Nights — every video): background #101020, primary neon mint #12E2A3, cyan #2CE8F5, magenta accent #FF006E, amber highlight #FFBE0B. Derive scene visuals, on-screen text, highlights, charts and glows from this palette only (genuine source imagery excepted).
 
+Retention and text rules (every video):
+- Never use em dash or en dash characters in narration, on-screen text, subtitles, titles or captions. Use commas, colons or periods.
+- The hook headline must be visible from frame 0 (no blank or fade-from-black opening).
+- Every scene needs a motion beat at least every 3 seconds (camera move, entrance, counter, chart or highlight change); no static text holds.
+- The final scene must end with an explicit follow instruction shown on screen and spoken in the outro line (for example: Follow Randomly Wired for daily AI news). Never use placeholder handles such as @ChannelName.
+
 Stage contracts:
 1. editorial_brief: produce story_brief with summary, why_it_matters, what_is_new, audience_value, editorial_angle, factual_limitations, video_concept; exactly five title_options; exactly three hook_options; recommended_title and recommended_hook selected from those lists; selection_reason. Titles are accurate and under 55 characters, with no hashtags or undelivered clickbait. Hooks contain 3-5 words and no greeting.
 2. narration_and_storyboard: use the selected title/hook. Produce flat fields hook, hero_prompt, narration {s1..s5}, stats, comparison, takeaway, key_point, broll_query, outro_line, and production. Narration totals 75-140 words with all five scenes non-empty. Takeaway has *highlight* markers and at most 12 words. If no source numbers exist, stats=[] and comparison=null with a useful key_point.

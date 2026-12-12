@@ -1,5 +1,5 @@
 {
-  "channelHandle": "@ChannelName",
+  "channelHandle": "Randomly Wired",
   "hasLogo": false,
   "hook": "OPEN MODELS JUST CAUGHT UP",
   "heroImage": null,
@@ -23,7 +23,7 @@
   "brollVideo": null,
   "brollDuration": 0,
   "takeaway": "Anyone can now run *frontier-level* coding AI",
-  "outroLine": "Follow @ChannelName so you never miss the next AI breakthrough",
+  "outroLine": "Follow Randomly Wired for daily AI news",
   "voiceLead": 0.12,
   "rumorHedged": false,
   "scenes": {

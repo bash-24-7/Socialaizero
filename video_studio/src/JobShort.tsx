@@ -56,7 +56,7 @@ const Captions: React.FC<{words: JobWord[]}> = ({words}) => {
   );
 };
 
-const Headline: React.FC<{text: string; accentRed?: boolean}> = ({text, accentRed}) => {
+const Headline: React.FC<{text: string; accentRed?: boolean; instant?: boolean}> = ({text, accentRed, instant}) => {
   const frame = useCurrentFrame();
   const words = text.split(/\s+/);
   const size = text.length > 40 ? 66 : 84;
@@ -66,7 +66,7 @@ const Headline: React.FC<{text: string; accentRed?: boolean}> = ({text, accentRe
         const s = sp(frame, 4 + i * 5);
         const isNum = /[0-9]/.test(w) || w === 'NO' || w === '0';
         return (
-          <span key={`${w}-${i}`} style={{fontFamily: FONT, fontWeight: 850, fontSize: size, lineHeight: 1.05, letterSpacing: -1, color: isNum ? (accentRed ? T.red : T.teal) : T.text, opacity: interpolate(s, [0, 0.4], [0, 1], clamp), transform: `translateY(${(1 - s) * 46}px) scale(${0.85 + 0.15 * s})`, textShadow: '0 10px 34px rgba(0,0,0,0.65)'}}>{w}</span>
+          <span key={`${w}-${i}`} style={{fontFamily: FONT, fontWeight: 850, fontSize: size, lineHeight: 1.05, letterSpacing: -1, color: isNum ? (accentRed ? T.red : T.teal) : T.text, opacity: interpolate(s, [0, 0.4], [instant ? 0.85 : 0, 1], clamp), transform: `translateY(${(1 - s) * 46}px) scale(${0.85 + 0.15 * s})`, textShadow: '0 10px 34px rgba(0,0,0,0.65)'}}>{w}</span>
         );
       })}
     </div>
@@ -100,7 +100,7 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
             <circle cx="170" cy="170" r="150" fill="none" stroke="#22334D" strokeWidth="16" />
             <circle cx="170" cy="170" r="150" fill="none" stroke={struck ? T.red : T.teal} strokeWidth="16" strokeDasharray={942} strokeDashoffset={942 - ring * 942} strokeLinecap="round" />
           </svg>
-          <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: FONT, fontWeight: 850, fontSize: 165, color: struck ? T.red : T.teal, textShadow: '0 0 70px rgba(0,245,212,0.35)'}}>{shown}<span style={{fontSize: 66, color: T.text}}>/15</span></div>
+          <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: FONT, fontWeight: 850, fontSize: 165, color: struck ? T.red : T.teal, textShadow: '0 0 70px rgba(18,226,163,0.35)'}}>{shown}<span style={{fontSize: 66, color: T.text}}>/15</span></div>
         </div>
         <Dots frame={frame} />
       </div>
@@ -180,7 +180,7 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
   const brandOp = interpolate(frame, [frames * 0.72, frames * 0.92], [0, 1], clamp);
   return (
     <div style={{position: 'absolute', top: 420, left: 0, right: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 34}}>
-      <div style={{fontFamily: FONT, fontWeight: 900, fontSize: 400, lineHeight: 1, color: T.text, opacity: interpolate(z, [0, 0.3], [0, 1], clamp), transform: `scale(${0.7 + 0.3 * z})`, textShadow: `0 0 90px rgba(0,245,212,0.30)`}}>0</div>
+      <div style={{fontFamily: FONT, fontWeight: 900, fontSize: 400, lineHeight: 1, color: T.text, opacity: interpolate(z, [0, 0.3], [0, 1], clamp), transform: `scale(${0.7 + 0.3 * z})`, textShadow: `0 0 90px rgba(18,226,163,0.30)`}}>0</div>
       <div style={{display: 'flex', gap: 12, justifyContent: 'center'}}>
         {Array.from({length: 15}).map((_, i) => {
           const s2 = sp(frame, 10 + i * 3);
@@ -188,12 +188,13 @@ const Visual: React.FC<{scene: JobScene; frames: number}> = ({scene, frames}) =>
           return <div key={i} style={{width: 46, height: 46, borderRadius: 23, border: `3px solid ${T.red}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: FONT, fontSize: 24, fontWeight: 800, color: T.red, opacity: wave * interpolate(s2, [0, 0.3], [0, 1], clamp)}}>×</div>;
         })}
       </div>
-      <div style={{fontFamily: FONT, fontWeight: 800, fontSize: 42, color: T.teal, opacity: brandOp}}>Randomly Wired — verified technology, clearly explained</div>
+      <div style={{fontFamily: FONT, fontWeight: 800, fontSize: 42, color: T.teal, opacity: brandOp}}>Randomly Wired: verified technology, clearly explained</div>
+      <div style={{fontFamily: FONT, fontWeight: 800, fontSize: 36, color: T.amber, opacity: brandOp}}>Follow Randomly Wired for daily AI news</div>
     </div>
   );
 };
 
-const SceneView: React.FC<{scene: JobScene; music: string; pop: string; isFirst: boolean}> = ({scene, music, pop, isFirst}) => {
+const SceneView: React.FC<{scene: JobScene; music: string; pop: string; isFirst: boolean; isLast?: boolean}> = ({scene, music, pop, isFirst, isLast}) => {
   const frame = useCurrentFrame();
   const frames = Math.max(1, Math.round(scene.duration_seconds * FPS));
   const transFrames = Math.round(FPS * 0.3);
@@ -216,11 +217,14 @@ const SceneView: React.FC<{scene: JobScene; music: string; pop: string; isFirst:
       <div style={{position: 'absolute', top: 72, left: 0, right: 0, display: 'flex', justifyContent: 'center'}}>
         <div style={{fontFamily: FONT, fontWeight: 800, fontSize: 34, color: T.text, background: 'rgba(6,8,13,0.55)', border: '1px solid rgba(255,255,255,0.16)', borderRadius: 999, padding: '14px 36px', letterSpacing: 1}}>Randomly Wired</div>
       </div>
-      <Headline text={scene.on_screen_text} accentRed={scene.scene_id === 'scene-03'} />
+      <Headline text={scene.on_screen_text} accentRed={scene.scene_id === 'scene-03'} instant={isFirst} />
       {scene.generated_imagery_disclosure ? (
         <div style={{position: 'absolute', top: 1315, left: 100, right: 100, textAlign: 'center', fontFamily: FONT, fontWeight: 700, fontSize: 26, color: T.teal}}>{scene.generated_imagery_disclosure.toUpperCase()}</div>
       ) : null}
       <Captions words={scene.word_timings || []} />
+      {isLast ? (
+        <div style={{position: 'absolute', bottom: 250, left: 0, right: 0, textAlign: 'center', fontFamily: FONT, fontWeight: 800, fontSize: 38, color: T.amber, opacity: interpolate(frame, [frames * 0.55, frames * 0.8], [0, 1], clamp)}}>Follow Randomly Wired for daily AI news</div>
+      ) : null}
       {scene.transition_type === 'wipe' && frame < transFrames ? (
         <AbsoluteFill style={{overflow: 'hidden', pointerEvents: 'none'}}>
           <div style={{position: 'absolute', top: -100, bottom: -100, width: '35%', left: `${-40 + tp * 160}%`, background: T.teal, opacity: 0.7, transform: 'skewX(-15deg)'}} />
@@ -249,7 +253,7 @@ export const JobShort: React.FC<JobProps> = (props) => {
         const frames = Math.max(1, Math.round(scene.duration_seconds * FPS));
         const seq = (
           <Sequence key={scene.scene_id} name={scene.scene_id} from={from} durationInFrames={frames}>
-            <SceneView scene={scene} music={props.music_audio} pop={props.pop_audio} isFirst={i === 0} />
+            <SceneView scene={scene} music={props.music_audio} pop={props.pop_audio} isFirst={i === 0} isLast={i === props.scenes.length - 1} />
           </Sequence>
         );
         from += frames;
