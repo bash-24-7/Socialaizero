@@ -185,18 +185,28 @@ def _ensure_node():
 def _ensure_opencode():
     found = shutil.which("opencode")
     if found:
+        print("opencode already present:", found, flush=True)
         return found
     npm = shutil.which("npm")
     if not npm:
+        print("opencode install skipped: npm not found", flush=True)
         return None
     try:
-        subprocess.run(
+        _result = subprocess.run(
             [npm, "install", "-g", "opencode-ai"],
             check=False, timeout=900, capture_output=True, text=True,
         )
-    except Exception:
+        print(
+            "opencode install rc:", _result.returncode,
+            "tail:", ((_result.stdout or "") + (_result.stderr or ""))[-500:],
+            flush=True,
+        )
+    except Exception as _error:
+        print("opencode install failed:", type(_error).__name__, flush=True)
         return None
-    return shutil.which("opencode")
+    found = shutil.which("opencode")
+    print("opencode after install:", found, flush=True)
+    return found
 
 
 def _clone_tool(url, dest):
@@ -294,6 +304,11 @@ if _opencode and _has_agent_key and _has_opencode_config:
 else:
     _env["CODESPACE_VIDEO_BACKEND"] = "legacy"
     _module = "video.remote.worker"
+print(
+    "backend module:", _module, "| opencode:", _opencode,
+    "| agent key:", _has_agent_key, "| opencode config:", _has_opencode_config,
+    flush=True,
+)
 _proc = subprocess.run(
     [sys.executable, "-m", _module, "--job-id", JOB_ID],
     cwd=_root,

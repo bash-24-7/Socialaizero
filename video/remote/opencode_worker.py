@@ -186,6 +186,11 @@ class OpenCodeProductionWorker:
         (self.work_dir / "opencode.stdout.log").write_text(completed.stdout or "", encoding="utf-8")
         (self.work_dir / "opencode.stderr.log").write_text(completed.stderr or "", encoding="utf-8")
         if completed.returncode != 0:
+            # Surface tails on stdout: in kernel/Codespaces runs the
+            # work-dir log files are ephemeral, so the process log is
+            # the only diagnosable record of agent failures.
+            print("opencode stdout tail:\n" + (completed.stdout or "")[-3000:], flush=True)
+            print("opencode stderr tail:\n" + (completed.stderr or "")[-3000:], flush=True)
             raise OpenCodeProductionError("opencode_run_failed", retryable=True)
 
     def _validated_outputs(self):
