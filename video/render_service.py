@@ -419,6 +419,18 @@ class RenderService:
                 resolved = str(sample.resolve())
                 env["VOICE_SAMPLE"] = resolved
                 args.extend(["--bind", f"{resolved}:{resolved}"])
+        # proot-distro login does not preserve arbitrary environment
+        # variables, so pass the full child environment explicitly:
+        # JOB_DIR/props paths/etc. must reach build.sh/prepare_assets,
+        # otherwise prepare falls back to standalone studio paths and
+        # dies with "build/script.json not found" (live-verified).
+        env_assignments = [
+            f"{key}={value}"
+            for key, value in env.items()
+            # PATH/HOME are set explicitly above (proot Debian values);
+            # the Termux HOME would break venv discovery in build.sh.
+            if key not in ("PATH", "HOME")
+        ]
         args.extend([
             "--", "env",
             f"HOME={self.environ.get('VIDEO_DEBIAN_HOME', '/root')}",
@@ -426,6 +438,7 @@ class RenderService:
                 "VIDEO_DEBIAN_PATH",
                 "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             ),
+            *env_assignments,
             "bash", f"{self.config.studio_home}/scripts/build.sh",
         ])
         return args

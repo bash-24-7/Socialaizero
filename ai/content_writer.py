@@ -133,7 +133,13 @@ def validate_generated_content(content):
     for section in REQUIRED_SECTIONS:
         if section not in headings:
             reasons.append("missing_section")
-    if headings and headings != list(REQUIRED_SECTIONS):
+    # Optional video-detail subsections may appear after IMAGE PROMPT
+    # (the prompt asks for labeled VIDEO PROMPT DETAILS lines; models
+    # sometimes emit them as headings). They do not break the contract.
+    _core_headings = [
+        h for h in headings if h not in ("VIDEO PROMPT DETAILS", "SCENES")
+    ]
+    if headings and _core_headings != list(REQUIRED_SECTIONS):
         reasons.append("section_order")
 
     tags = parse_hashtags(extract_section(content, "5 HASHTAGS"))

@@ -71,7 +71,10 @@ def ask_kimi_detailed(prompt, *, system_instruction=None, system_file=None, envi
         model=env.get("KIMI_MODEL", DEFAULT_MODEL), base_url=_base_url(env),
         api_key=get_kimi_api_key(env),
         timeout=_bounded_int(env, "KIMI_TIMEOUT_SECONDS", 90, 1, 600),
-        attempts=_bounded_int(env, "KIMI_MAX_RETRIES", MAX_RETRIES, 1, 5), **kwargs,
+        # Cap raised 5 -> 12: provider-overload 503s hold 10s per retry
+        # in transport, so only a dozen in-place retries ride out a
+        # queue-limit window instead of failing the stage outright.
+        attempts=_bounded_int(env, "KIMI_MAX_RETRIES", MAX_RETRIES, 1, 12), **kwargs,
     )
 
 
