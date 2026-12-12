@@ -3,6 +3,7 @@ import re
 import hashlib
 from pathlib import Path
 
+import candidate_store
 from ai.content_writer import ask_gemini
 
 BASE_DIR = Path.home() / "SocialAI-Zero"
@@ -203,31 +204,48 @@ def review_post(post):
     return review
 
 
-def review_pending_candidates():
+def review_pending_candidates(target_candidate_id=None):
+    """Review pending candidates, optionally only one exact candidate ID.
+
+    The production orchestrator uses the target form so one candidate stage
+    cannot modify another candidate while external model work is in flight.
+    """
     if not CANDIDATE_FILE.exists():
-        raise FileNotFoundError(
-            f"Candidate file not found: {CANDIDATE_FILE}"
-        )
+        # Fail-closed but non-raising: a missing candidate file means there
+        # is nothing to review yet, not a broken pipeline.
+        print(f"Candidate file not found: {CANDIDATE_FILE} — nothing to review.")
+        return {"status": "NO_CANDIDATES", "processed": 0}
 
-    posts = json.loads(
-        CANDIDATE_FILE.read_text(encoding="utf-8")
-    )
-
-    if not isinstance(posts, list):
-        raise ValueError("Candidate file must contain a JSON list.")
+    # Loading through the shared API fails closed on corrupt/non-list stores
+    # before any model request or write occurs.
+    posts = candidate_store.load_candidates(CANDIDATE_FILE)
 
     reviewed_count = 0
 
     for index, post in enumerate(posts):
         if not isinstance(post, dict):
             continue
-
-        if post.get("ai_review_status") not in (None, "", "PENDING"):
+        if (
+            target_candidate_id is not None
+            and post.get("candidate_id") != target_candidate_id
+        ):
             continue
 
-        if not post.get("text", "").strip():
-            post["ai_review_status"] = "NEEDS_VERIFICATION"
-            post["ai_review_error"] = "Post text is empty."
+        pending_status = post.get("ai_review_status")
+        if pending_status not in (None, "", "PENDING"):
+            continue
+
+        if not str(post.get("text") or "").strip():
+            candidate_store.patch_candidate(
+                CANDIDATE_FILE,
+                post,
+                {
+                    "ai_review_status": "NEEDS_VERIFICATION",
+                    "ai_review_error": "Post text is empty.",
+                },
+                expected={"ai_review_status": pending_status},
+            )
+            reviewed_count += 1
             continue
 
         identity = (
@@ -243,32 +261,53 @@ def review_pending_candidates():
 
         try:
             review = review_post(post)
+        except Exception as error:
+            error_updates = {
+                "ai_review_status": "AI_REVIEW_ERROR",
+                "ai_review_error": str(error)[:500],
+            }
+            # Persistence errors intentionally propagate; they are not model
+            # errors and must never trigger a second, state-changing write.
+            updated = candidate_store.patch_candidate(
+                CANDIDATE_FILE,
+                post,
+                error_updates,
+                expected={"ai_review_status": pending_status},
+            )
+            if updated is not None:
+                post.update(error_updates)
+            print("Review failed:", error)
+        else:
+            updated = candidate_store.patch_candidate(
+                CANDIDATE_FILE,
+                post,
+                {
+                    "ai_review": review,
+                    "ai_review_status": review["status"],
+                    "ai_review_id": post.get("candidate_id") or post_id,
+                },
+                remove=("ai_review_error",),
+                expected={"ai_review_status": pending_status},
+            )
+            if updated is None:
+                # Another reviewer completed this candidate while the model
+                # request was in flight.  Do not overwrite that newer state.
+                continue
+
             post["ai_review"] = review
             post["ai_review_status"] = review["status"]
-            post["ai_review_id"] = post_id
+            post["ai_review_id"] = post.get("candidate_id") or post_id
             post.pop("ai_review_error", None)
 
             print("AI decision:", review["status"])
             print("Reason:", review["reason"])
             print("Trend evidence:", review["trend_evidence"], "/ 100")
 
-        except Exception as error:
-            post["ai_review_status"] = "AI_REVIEW_ERROR"
-            post["ai_review_error"] = str(error)[:500]
-            print("Review failed:", error)
-
         reviewed_count += 1
-
-        # Save after each candidate so progress is not lost.
-        temporary = CANDIDATE_FILE.with_suffix(".tmp")
-        temporary.write_text(
-            json.dumps(posts, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        temporary.replace(CANDIDATE_FILE)
 
     print(f"\nReview pass finished. Processed: {reviewed_count}")
     print("No posts were published.")
+    return {"status": "COMPLETED", "processed": reviewed_count}
 
 
 if __name__ == "__main__":

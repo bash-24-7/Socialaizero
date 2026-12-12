@@ -1,0 +1,316 @@
+# SOCIALAI ZERO — DATA FLOW AND CONTENT IDENTITY AUDIT
+
+## 1. Actual end-to-end data flow
+
+### 1.1 X collection and candidate detection
+- **Entry:** `x_session.run_x_session()` (`x_session.py`)
+  - Calls `android_control.launch_x_and_capture()`, `android_control.scroll_x_and_capture()`, and `android_control.expand_x_post_and_capture()`.
+  - Calls `post_detector.analyze(screenshot, dry_run=not save_candidates, return_details=True)`.
+  - `post_detector.analyze()` calls `screen_analyzer.classify_text(content)` and builds candidate records.
+- **Candidate shape (verified from `post_detector.analyze()`):**
+  - `author`, `source_type`, `publisher_domain`, `text`, `categories`, `matched_terms`, `relevance_score`, `score_type`, `strong_matches`, `context_matches`, `word_count`, `is_likely_ad`, `is_likely_spam`, `local_decision`, `ai_review_status="PENDING"`, `screen_region{top,bottom}`, `show_more`, `screenshot_sha256`.
+- **Qualified candidates** go to `post_detector.save_posts()` when `save_candidates=True`; writes `output/trends/captured_posts.json`.
+- **Candidate storage file:** `output/trends/captured_posts.json` (`post_detector.SAVE_FILE`; also `ai/trend_reviewer.CANDIDATE_FILE`, `research/research_coordinator.CANDIDATE_FILE`, `ai/content_generator.CANDIDATE_FILE`, `research/evidence_verifier.CANDIDATE_FILE`).
+
+### 1.2 Candidate storage and optional X enrichment
+- `post_detector.save_posts()` / `post_detector.update_saved_posts()` merge by identity `(author, text)`.
+- `x_session` optionally calls `ai.trend_reviewer.review_post(candidate)`, sets `candidate["ai_review"]`, `candidate["ai_review_status"]`.
+- Optionally calls `research.research_agent.research_topic(topic=candidate["text"], extra_context=json.dumps(candidate["ai_review"]))`, returns `(report, report_path)`; sets `candidate["research_report"]`, `candidate["research_status"]` (`COMPLETED`/`PARTIAL`), and in-memory `candidate["research_data"]`.
+- Optionally calls `research.evidence_verifier.verify_research_data(candidate, research_data)`, sets `candidate["evidence_verification"]`, `candidate["evidence_verification_status"]`, `candidate["evidence_verdict"]`.
+- Calls `ai.content_approval.check_content_approval(candidate, require_verification=strict_evidence)`, sets `candidate["content_approval"]`, `candidate["content_approval_mode"]`, `candidate["content_approval_status"]`.
+- At session end, if `save_candidates`, calls `post_detector.update_saved_posts(candidates_found)`; atomic `.tmp` + replace.
+
+### 1.3 Canonical pipeline
+- **Entry:** `pipeline_orchestrator.main()` (`pipeline_orchestrator.py`)
+  - Stage 1: `ai.trend_reviewer.review_pending_candidates()`
+  - Stage 2: `research.research_coordinator.research_candidates()`
+  - Optional Stage 3: `research.evidence_verifier.run_verification()` when strict.
+  - Stage 3/4: `ai.content_generator.generate_approved_content(require_verification=strict)`
+- Logs to `output/analysis/pipeline.log`.
+
+### 1.4 Gemini trend review
+- `ai.trend_reviewer.review_pending_candidates()`
+  - Reads `output/trends/captured_posts.json`.
+  - Skips records where `ai_review_status` is not `None/""/PENDING`.
+  - Calls `ai.trend_reviewer.review_post(post)`.
+  - Sets `post["ai_review"]`, `post["ai_review_status"]`, `post["ai_review_id"]` for pending posts only.
+  - Atomic progress save after each candidate: `output/trends/captured_posts.json` via `.tmp` + replace.
+
+### 1.5 Research
+- `research.research_coordinator.research_candidates()`
+  - Reads `output/trends/captured_posts.json`.
+  - Processes records with `ai_review_status in {APPROVED_FOR_RESEARCH, NEEDS_VERIFICATION}`.
+  - Skips records with `research_status in {COMPLETED, COMPLETED_PENDING_VERIFICATION, PARTIAL}`.
+  - Calls `research.research_agent.research_topic(topic=text, extra_context=context)`.
+  - Stores report path on candidate: `post["research_report"]`; sets `post["research_status"]` (`COMPLETED` or `PARTIAL`); saves candidate progress atomically.
+- `research.research_agent.research_topic()`
+  - Calls `ai.gemini_client.ask_gemini` for planning and report.
+  - Uses `research.web_search.search_web()` / `read_page()`.
+  - Saves report via `research.research_agent.save_report()` to `output/research/research_<time_ns>.json`.
+  - Report shape: `{topic, status, research_completed_at, report{topic, summary, sources_used}, sources[], error}`.
+  - Returns `(report, filename)`.
+
+### 1.6 Evidence verification (when enabled)
+- `research.evidence_verifier.run_verification()`
+  - Reads `output/trends/captured_posts.json`.
+  - Processes records with `research_status in {COMPLETED, COMPLETED_PENDING_VERIFICATION}` and `evidence_verification_status != COMPLETED`.
+  - Calls `ai.content_writer.ask_gemini` via `verify_research_data()`.
+  - Sets `post["evidence_verification"]`, `post["evidence_verification_status"]="COMPLETED"` or `"ERROR"`, `post["evidence_verdict"]`.
+  - Atomic progress save after each candidate.
+
+### 1.7 Content generation
+- `ai.content_generator.generate_approved_content(generate_images=True, require_verification=None)`
+  - Reads `output/trends/captured_posts.json`.
+  - Skips records with `content_generation_status == "COMPLETED"`.
+  - Calls `ai.content_approval.check_content_approval()`; sets `content_approval`, `content_approval_mode`, `content_approval_status`.
+  - Calls `ai.content_writer.generate_content(topic, context)`; saves via `ai.content_writer.save_content(topic, content)`.
+  - Sets `content_generation_status="COMPLETED"`, `content_generated_at`, `generated_content_path`.
+  - Extracts `IMAGE PROMPT` via `ai.content_generator.extract_image_prompt()`.
+  - If prompt exists, calls `image.image_generator.generate_image(image_prompt)`; saves path on candidate as `generated_image_path`; sets `image_generation_status="COMPLETED"` or `"ERROR"`.
+  - Atomic progress save after each candidate.
+- `ai.content_writer.generate_content()` returns one string containing platform sections from `ai/system_prompt.txt`:
+  - `TREND ANGLE`, `AUDIENCE INTEREST`, `HONEST HOOK`, `FACEBOOK CAPTION`, `5 HASHTAGS`, `INSTAGRAM CAPTION`, `INSTAGRAM VISUAL CONCEPT`, `YOUTUBE TITLE`, `YOUTUBE DESCRIPTION`, `YOUTUBE KEYWORDS`, `IMAGE PROMPT`.
+- `ai.content_writer.save_content()` writes a single file `output/posts/post_<time_ns>.txt` with `TOPIC: {topic}\n\n{content}`.
+- **No separate files are written for Facebook/Instagram/YouTube.** Platform variants live only inside the single generated content string.
+
+### 1.8 Hugging Face image generation
+- `image.image_generator.generate_image(prompt)`
+  - POSTs to `https://prunaai-p-h3-image.hf.space/gradio_api/call/v2/generate`.
+  - Polls `/gradio_api/call/generate/{event_id}`.
+  - Finds supported image data and calls `image.image_generator.save_bytes()`.
+- `image.image_generator.save_bytes()` writes `output/images/socialai_<int(time.time())>.{ext}`.
+
+### 1.9 Final generated-content storage
+- Generated platform content: `output/posts/post_<time_ns>.txt` (one file per generated package).
+- Generated image: `output/images/socialai_<epoch>.<ext>`.
+- Candidate fields: `generated_content_path`, `generated_image_path`, `image_generation_status`, `content_generation_status`.
+- No canonical asset manifest is written.
+
+---
+
+## 2. Current candidate identity mechanism
+
+**Verified:** there is **no stable candidate ID field** in the candidate record.
+
+Identity is derived from:
+
+- Primary: `(author, text)` tuple.
+  - Used by `post_detector.save_posts()` and `post_detector.update_saved_posts()` for dedupe/merge.
+  - `ai.trend_reviewer.review_pending_candidates()` computes `post_id = hashlib.sha256(author|text)[:16]` as `ai_review_id`, but:
+    - In `ai/trend_reviewer.py`, `ai_review_id` is set only in `review_pending_candidates()` for pending posts.
+    - `ai/trend_reviewer.review_post()` does not set it.
+    - `x_session.run_x_session()` uses `review_post()` and does not store `ai_review_id`.
+    - It is not used by research, verification, content, or image generation.
+- Candidate also has `screenshot_sha256`, `screen_region`, `categories`, `relevance_score`, etc., but no stable ID.
+- Research report has `topic` and sources; no candidate ID.
+- Verification has no candidate ID.
+- Generated content file has only `TOPIC: <original candidate text>`.
+- Generated image filename is `socialai_<epoch>` with no candidate ID.
+- Association is by in-candidate path fields and by scanning candidate records for path fields; there is no reverse index by image.
+
+---
+
+## 3. Content/image association findings
+
+### Verified
+- `ai/content_generator` sets on the candidate:
+  - `generated_content_path` after `ai/content_writer.save_content()` returns.
+  - `generated_image_path` after `image/image_generator.generate_image()` returns success.
+  - `content_generation_status="COMPLETED"`.
+  - `image_generation_status="COMPLETED"`, `"NO_PROMPT"`, or `"ERROR"`.
+- Association is therefore only as strong as these path fields on `output/trends/captured_posts.json`.
+
+### Weaknesses
+- No separate storage by platform.
+  - `ai/system_prompt.txt` defines Facebook/IG/YouTube sections.
+  - `ai/content_writer.save_content()` saves one file; no `facebook.md`, `instagram.md`, `youtube.md`.
+- Image filename has no candidate ID.
+  - `image/image_generator.save_bytes()` uses `socialai_<epoch>.<ext>`.
+  - Two saves within the same second can overwrite the same filename.
+- `ai/content_generator` skips candidates with `content_generation_status == "COMPLETED"`.
+  - On image generation failure, outer exception sets `content_generation_status="ERROR"` and saves candidate, so rerun can retry.
+  - But if the process crashes after `ai/content_writer.save_content()` writes the content file but before `ai/content_generator` sets/saves candidate fields, the content file is orphaned and candidate has old status.
+- Rerun regenerates content and images if status is not `COMPLETED`.
+  - It does not overwrite existing files; it writes new timestamped files.
+  - Old generated files can accumulate as orphans.
+- No canonical manifest links `candidate_id`, platform files, and image file together.
+
+---
+
+## 4. Execution-state and recovery findings
+
+### Actual states (verified)
+- `ai_review_status`: `PENDING`, `APPROVED_FOR_RESEARCH`, `REJECTED`, `NEEDS_VERIFICATION`, `AI_REVIEW_ERROR`.
+- `research_status`: `COMPLETED`, `PARTIAL`, `RESEARCH_ERROR`, `SKIPPED_EMPTY_TEXT`, `COMPLETED_PENDING_VERIFICATION` (accepted).
+- `evidence_verification_status`: `COMPLETED`, `ERROR`, `SKIPPED`, `INCOMPLETE`.
+- `content_approval_status`: `APPROVED`, `BLOCKED`.
+- `content_generation_status`: `COMPLETED`, `ERROR`.
+- `image_generation_status`: `COMPLETED`, `NO_PROMPT`, `ERROR`.
+
+### Recovery behavior
+- `ai.trend_reviewer.review_pending_candidates()` saves candidate after each review (atomic `.tmp` replace).
+- `research.research_coordinator.research_candidates()` saves candidate after each research attempt.
+- `research.evidence_verifier.run_verification()` saves candidate after each verification.
+- `ai.content_generator.generate_approved_content()` saves candidate after content/image generation.
+- Rerun granularity is per candidate and is driven by current status fields.
+
+### Failure behavior
+- **Research stage stops:**
+  - Exception path sets `research_status="RESEARCH_ERROR"` and saves candidate; rerun retries eligible candidates.
+  - If report was written but candidate update not persisted, rerun repeats research and leaves an orphan report file.
+- **Content generation stops during `ai.content_writer.generate_content()`:**
+  - Outer exception sets `content_generation_status="ERROR"` and saves candidate; rerun retries.
+  - If process crashes before exception handler, old status may be missing; rerun retries.
+- **Image generation stops:**
+  - Image is returned as `Path` only after HTTP polling completes.
+  - Candidate image path is set only after return.
+  - If process crashes after image generation but before candidate update, image is orphaned; rerun repeats image generation and creates a new file.
+  - If image generation returns `None`/raises, outer exception sets `content_generation_status="ERROR"` and saves candidate.
+- **Rerun behavior:**
+  - `research_coordinator` skips `COMPLETED`, `COMPLETED_PENDING_VERIFICATION`, `PARTIAL`.
+  - `evidence_verifier` skips `COMPLETED`.
+  - `ai.content_generator` skips `content_generation_status="COMPLETED"`.
+  - No cross-run locking; two concurrent reruns can duplicate work.
+
+### No unified job record
+- No `candidate_id`, `job_id`, or `stage_status` single source of truth.
+- Different subsystems own different fields.
+- No progress index, no per-stage checkpoint ledger.
+
+---
+
+## 5. Specific weaknesses with filenames/functions
+
+1. `post_detector.save_posts()` / `post_detector.update_saved_posts()`
+   - Identity is `(author, text)`, not stable.
+   - `ai.trend_reviewer.review_pending_candidates()` computes `ai_review_id` but doesn’t preserve it in `x_session` path.
+2. `ai.content_writer.save_content()`
+   - File: `output/posts/post_<time_ns>.txt`.
+   - No ID, no reverse link except `ai/content_generator.generated_content_path` on candidate.
+3. `image/image_generator.save_bytes()`
+   - File: `output/images/socialai_<epoch>.<ext>`.
+   - No candidate ID; same-second collision risk; no reverse link except `ai/content_generator.generated_image_path`.
+4. `ai.content_generator.generate_approved_content()`
+   - No `content_id`/`candidate_id`.
+   - Sets `content_generation_status="COMPLETED"` after content write and image generation.
+   - If image fails after content write, status is `ERROR`, but old content file remains.
+5. `research/research_agent.save_report()`
+   - Report has `topic`, no candidate ID.
+   - Path is stored as `research_report`; no reverse link.
+6. `pipeline_orchestrator.run_stage()`
+   - Logs start/failed/finished only; no retry or checkpoint.
+7. `ai/trend_reviewer.review_pending_candidates()`
+   - Progress saved after each candidate, but identity is still `(author, text)` in `captured_posts.json`.
+
+---
+
+## 6. Recommended minimal architecture
+
+A lightweight, zero-budget architecture using existing Python/JSON files is sufficient.
+
+### Stable candidate IDs
+- Add `candidate_id` in `post_detector.analyze()`.
+  - Preferred: deterministic SHA-256 of `captured_at|author|text|screenshot_sha256`, or UUIDv4.
+  - Store `candidate_id` in candidate record.
+  - Keep legacy dedupe by `(author, text)` as fallback for old records.
+- Add `ai/trend_reviewer.py` to preserve `candidate_id` and set `ai_review_id = candidate_id` when available.
+
+### Central content/job record
+- Use `output/jobs.jsonl` or `output/records.jsonl` (append-only JSON Lines).
+- One record per candidate containing:
+  - `candidate_id`
+  - `author`, `text`, `categories`, `relevance_score`
+  - `ai_review_status`, `research_status`, `evidence_verification_status`
+  - `content_generation_status`, `image_generation_status`
+  - `stage_status` / `stage_error`
+  - `content_paths`: `{facebook, instagram, youtube, image}`
+  - `created_at`, `updated_at`
+- Source of truth for resume: `output/records.jsonl`; candidate file remains as legacy input.
+
+### Platform-specific content and image tracking
+- Change `ai/content_writer.save_content()` to write to `output/content/<candidate_id>/facebook.md`, `instagram.md`, `youtube.md`.
+- Add `ai/content_generator` logic to store `content_paths` on the record.
+- Change `image/image_generator.save_bytes()` to write `output/images/<candidate_id>.png` or `output/content/<candidate_id>/image.png`.
+- Write `output/content/<candidate_id>/manifest.json` atomically with:
+  - `candidate_id`
+  - `content_paths`
+  - `image_path`
+  - `status`
+- Reverse lookup: scan `output/records.jsonl` by `candidate_id`.
+
+### Stage status and errors
+- Define explicit stage status machine in `output/records.jsonl`:
+  - `DISCOVERED`
+  - `REVIEWED`
+  - `APPROVED`
+  - `RESEARCHED`
+  - `VERIFIED`
+  - `CONTENT_GENERATED`
+  - `IMAGE_GENERATED`
+  - `READY_FOR_REVIEW`
+  - `FAILED`
+- Set status before external action, then update after success.
+- Store `last_error`, `next_stage`, `retry_count`.
+- Atomic write pattern: write `.tmp`, `replace()`, same as existing candidate writer.
+
+### Safe retries and recovery
+- Add `pipeline_orchestrator.py --resume` or `--candidate <id>` entry point.
+- Resume logic:
+  - Read `output/records.jsonl`.
+  - Select records where status is not `CONTENT_GENERATED`/`READY_FOR_REVIEW`/`FAILED` and retryable.
+  - For `FAILED`, retry only failed stage.
+- Prevent duplicate generation:
+  - Write content manifest after all platform files are written, before marking `CONTENT_GENERATED`.
+  - Write image path after image generation, before marking `IMAGE_GENERATED`.
+  - Mark `CONTENT_GENERATED` only after manifest exists.
+- Cleanup or quarantine orphan files by comparing `output/records.jsonl` paths to files on disk.
+
+---
+
+## 7. Prioritized implementation sequence
+
+1. **`post_detector.py`**
+   - Add `candidate_id` in `analyze()`.
+   - Update `save_posts()`/`update_saved_posts()` to generate and preserve IDs; keep `(author,text)` fallback.
+   - Add/adjust tests.
+
+2. **`ai/trend_reviewer.py`**
+   - Propagate `candidate_id`; set `ai_review_id = candidate_id` when present.
+   - Add tests.
+
+3. **`research/research_agent.py` + `research/research_coordinator.py`**
+   - Store `candidate_id` on research report/candidate.
+   - Add `research_record` path or `candidate_id`.
+   - Add tests.
+
+4. **`research/evidence_verifier.py`**
+   - Store `candidate_id`, `evidence_verification_id`.
+   - Add tests.
+
+5. **`ai/content_writer.py` + `ai/content_generator.py`**
+   - Write platform files into `output/content/<id>/`.
+   - Write atomic manifest.
+   - Store `content_paths`, `image_path`, stage statuses.
+   - Add tests.
+
+6. **`image/image_generator.py`**
+   - Use ID-based filenames.
+   - Return path only after complete storage.
+   - Add tests.
+
+7. **`pipeline_orchestrator.py`**
+   - Add `--resume`/`--candidate` resume logic.
+   - Add retry/checkpoint tests.
+
+8. **`x_session.py`**
+   - Set `candidate_id` when creating candidates.
+   - Update persistence/enrichment.
+
+9. **Later:**
+   - Add `publishing_status` field and future publishing integration.
+
+---
+
+### Verified facts vs. recommendations
+- **Verified:** all data flow, file paths, functions, candidate shape, status values, identity mechanism, association fields, recovery behavior, weaknesses listed above.
+- **Recommended:** `candidate_id`, `output/records.jsonl`, platform file directories, manifest, explicit stage state machine, resume flags, ID-based image filenames.

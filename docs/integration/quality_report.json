@@ -1,0 +1,146 @@
+{
+  "status": "PASS",
+  "video_path": "/saz_project/output/video_jobs/verified_sample/viral_short.mp4",
+  "candidate_id": "verified_sample",
+  "sha256": "b4a0fc1e28fbc3e6e5c256d703854ebae259e730af11e4d336c85fa70ce67ecc",
+  "duration_seconds": 37.76,
+  "fps": 30.0,
+  "checks": [
+    {
+      "name": "candidate_identity",
+      "passed": true,
+      "detail": "verified_sample"
+    },
+    {
+      "name": "h264",
+      "passed": true,
+      "detail": "h264"
+    },
+    {
+      "name": "aac_audio",
+      "passed": true,
+      "detail": "aac"
+    },
+    {
+      "name": "dimensions",
+      "passed": true,
+      "detail": [
+        1080,
+        1920
+      ]
+    },
+    {
+      "name": "fps_30",
+      "passed": true,
+      "detail": 30.0
+    },
+    {
+      "name": "duration_25_45",
+      "passed": true,
+      "detail": 37.76
+    },
+    {
+      "name": "faststart",
+      "passed": true,
+      "detail": "moov must precede mdat"
+    },
+    {
+      "name": "full_decode",
+      "passed": true,
+      "detail": 0
+    },
+    {
+      "name": "no_black_frames",
+      "passed": true,
+      "detail": "blackdetect"
+    },
+    {
+      "name": "no_frozen_frames",
+      "passed": true,
+      "detail": "freezedetect"
+    },
+    {
+      "name": "audible_audio",
+      "passed": true,
+      "detail": {
+        "mean_volume": -24.8,
+        "max_volume": -7.1
+      }
+    },
+    {
+      "name": "frame_start",
+      "passed": true,
+      "detail": "/saz_project/output/video_jobs/verified_sample/qa_frames/start.png"
+    },
+    {
+      "name": "frame_middle",
+      "passed": true,
+      "detail": "/saz_project/output/video_jobs/verified_sample/qa_frames/middle.png"
+    },
+    {
+      "name": "frame_end",
+      "passed": true,
+      "detail": "/saz_project/output/video_jobs/verified_sample/qa_frames/end.png"
+    },
+    {
+      "name": "props_duration_match",
+      "passed": true,
+      "detail": 37.712
+    },
+    {
+      "name": "voice_s1",
+      "passed": true,
+      "detail": "audio/s1.mp3"
+    },
+    {
+      "name": "sync_s1",
+      "passed": true,
+      "detail": 4.986
+    },
+    {
+      "name": "voice_s2",
+      "passed": true,
+      "detail": "audio/s2.mp3"
+    },
+    {
+      "name": "sync_s2",
+      "passed": true,
+      "detail": 5.488
+    },
+    {
+      "name": "voice_s3",
+      "passed": true,
+      "detail": "audio/s3.mp3"
+    },
+    {
+      "name": "sync_s3",
+      "passed": true,
+      "detail": 4.461
+    },
+    {
+      "name": "voice_s4",
+      "passed": true,
+      "detail": "audio/s4.mp3"
+    },
+    {
+      "name": "sync_s4",
+      "passed": true,
+      "detail": 5.722
+    },
+    {
+      "name": "voice_s5",
+      "passed": true,
+      "detail": "audio/s5.mp3"
+    },
+    {
+      "name": "sync_s5",
+      "passed": true,
+      "detail": 5.231
+    },
+    {
+      "name": "storyboard_contract",
+      "passed": true,
+      "detail": []
+    }
+  ]
+}

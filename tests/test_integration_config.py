@@ -8,6 +8,7 @@ from ai import gemini_client
 from ai.content_generator import extract_image_prompt
 from ai.content_writer import ask_gemini as writer_ask
 from research.research_agent import ask_gemini as research_ask
+import secrets_loader
 
 PROJECT = Path(__file__).resolve().parent.parent
 
@@ -30,6 +31,31 @@ class SharedGeminiClientTests(unittest.TestCase):
             None, PROJECT / "research" / "research_system.txt"
         )
         self.assertIn("online research analyst", research_instructions)
+
+    def test_gemini_api_key_uses_shared_secret_loader(self):
+        with mock.patch.object(
+            gemini_client, "get_secret", return_value="test-key"
+        ) as get_secret:
+            self.assertEqual(gemini_client.get_api_key(), "test-key")
+        get_secret.assert_called_once_with("GEMINI_API_KEY")
+
+    def test_secret_configuration_error_prevents_network_request(self):
+        with mock.patch.object(
+            gemini_client,
+            "get_secret",
+            side_effect=secrets_loader.SecretConfigurationError("invalid"),
+        ), mock.patch.object(gemini_client.requests, "post") as post:
+            with self.assertRaises(secrets_loader.SecretConfigurationError):
+                gemini_client.ask_gemini("A prompt")
+        post.assert_not_called()
+
+    def test_missing_key_prevents_network_request(self):
+        with mock.patch.object(
+            gemini_client, "get_secret", return_value=None
+        ), mock.patch.object(gemini_client.requests, "post") as post:
+            with self.assertRaises(RuntimeError):
+                gemini_client.ask_gemini("A prompt")
+        post.assert_not_called()
 
     def test_request_payload_uses_selected_config(self):
         fake_response = mock.Mock()
@@ -86,21 +112,25 @@ class ImagePromptExtractionTests(unittest.TestCase):
 
 
 class ContentFormatTests(unittest.TestCase):
-    def test_system_prompt_covers_all_platforms(self):
+    def test_system_prompt_restores_six_section_contract(self):
         text = (PROJECT / "ai" / "system_prompt.txt").read_text(
             encoding="utf-8"
         )
-        for section in (
+        sections = (
+            "TREND ANGLE:",
+            "AUDIENCE INTEREST:",
+            "HONEST HOOK:",
             "FACEBOOK CAPTION:",
-            "INSTAGRAM CAPTION:",
-            "INSTAGRAM VISUAL CONCEPT:",
-            "YOUTUBE TITLE:",
-            "YOUTUBE DESCRIPTION:",
-            "YOUTUBE KEYWORDS",
+            "5 HASHTAGS:",
             "IMAGE PROMPT:",
-        ):
+        )
+        for section in sections:
             self.assertIn(section, text)
-        self.assertIn("Do not generate video files", text)
+        positions = [text.index(section) for section in sections]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("exactly five", text.lower())
+        self.assertNotIn("INSTAGRAM CAPTION:", text)
+        self.assertNotIn("YOUTUBE TITLE:", text)
 
 
 class NicheAlignmentTests(unittest.TestCase):

@@ -1,0 +1,47 @@
+{
+  "channelHandle": "@ChannelName",
+  "hasLogo": false,
+  "hook": "OPEN MODELS JUST CAUGHT UP",
+  "heroImage": null,
+  "tweet": {
+    "name": "Tech Insider",
+    "handle": "@techinsider",
+    "text": "Breaking: an open-weight model now matches the top closed model on the main coding benchmark, at a tenth of the cost.",
+    "verified": true,
+    "avatar": null,
+    "date": "Dec 6, 2026"
+  },
+  "stats": [{"label": "Cost vs closed model", "value": 10, "prefix": "", "suffix": "x cheaper", "decimals": 0}],
+  "comparison": {
+    "title": "Coding benchmark score",
+    "bars": [
+      {"label": "Closed model", "value": 88, "display": "88%", "highlight": false},
+      {"label": "Open model", "value": 87, "display": "87%", "highlight": true}
+    ]
+  },
+  "keyPoint": "Open models are closing the gap fast",
+  "brollVideo": null,
+  "brollDuration": 0,
+  "takeaway": "Anyone can now run *frontier-level* coding AI",
+  "outroLine": "Follow @ChannelName so you never miss the next AI breakthrough",
+  "voiceLead": 0.12,
+  "rumorHedged": false,
+  "scenes": {
+    "s1": {"duration": 4.0, "audio": null, "words": [
+      {"text": "Open", "start": 0.2, "end": 0.5}, {"text": "models", "start": 0.5, "end": 0.9},
+      {"text": "just", "start": 0.9, "end": 1.2}, {"text": "caught", "start": 1.2, "end": 1.6}, {"text": "up.", "start": 1.6, "end": 2.0}]},
+    "s2": {"duration": 5.0, "audio": null, "words": [
+      {"text": "An", "start": 0.2, "end": 0.4}, {"text": "insider", "start": 0.4, "end": 0.9},
+      {"text": "posted", "start": 0.9, "end": 1.3}, {"text": "the", "start": 1.3, "end": 1.5}, {"text": "proof.", "start": 1.5, "end": 2.1}]},
+    "s3": {"duration": 6.0, "audio": null, "words": [
+      {"text": "Ten", "start": 0.2, "end": 0.6}, {"text": "times", "start": 0.6, "end": 1.0},
+      {"text": "cheaper,", "start": 1.0, "end": 1.6}, {"text": "same", "start": 1.6, "end": 1.9}, {"text": "score.", "start": 1.9, "end": 2.5}]},
+    "s4": {"duration": 6.0, "audio": null, "words": [
+      {"text": "Anyone", "start": 0.2, "end": 0.7}, {"text": "can", "start": 0.7, "end": 0.9},
+      {"text": "run", "start": 0.9, "end": 1.2}, {"text": "it", "start": 1.2, "end": 1.4}, {"text": "now.", "start": 1.4, "end": 1.9}]},
+    "s5": {"duration": 4.0, "audio": null, "words": [
+      {"text": "Follow", "start": 0.2, "end": 0.6}, {"text": "for", "start": 0.6, "end": 0.8},
+      {"text": "the", "start": 0.8, "end": 1.0}, {"text": "next", "start": 1.0, "end": 1.3}, {"text": "one.", "start": 1.3, "end": 1.8}]}
+  },
+  "totalDuration": 25
+}

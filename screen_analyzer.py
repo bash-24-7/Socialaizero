@@ -310,7 +310,10 @@ EXTRA_VOCABULARY = {
         "data labeling", "multimodal reasoning",
         "retrieval system", "semantic search",
         "vector embeddings", "embedding model",
-        "AI benchmark", "model leaderboard"
+        "AI benchmark", "model leaderboard",
+        "neuralink", "brain-computer interface", "brain computer interface",
+        "blindsight",
+        "video model", "video models",
     ],
     "Technology News": [
         "advanced semiconductor", "semiconductor industry",
@@ -607,8 +610,67 @@ def extract_text(image_path):
 
 
 
+# --- Bounded OCR-confusion repair (matching only) --------------------
+#
+# Tesseract occasionally reads the two-letter sequence "AI" as "Al" on
+# the X feed (demonstrated: "Found an agentic Al company"). Keyword
+# matching is an exact word-boundary match against the lowercased text,
+# so the misread never matches the "ai" terms. `ocr_match_repair`
+# returns a repaired copy of the matching text; the original extracted
+# post text is never modified.
+
+AI_FLAVOR_TOKENS = {
+    "agentic", "ai", "llm", "gpt", "gemini", "chatgpt",
+    "openai", "claude", "anthropic", "mistral", "deepseek", "grok",
+}
+
+AI_NOUN_TOKENS = {
+    "company", "model", "product", "tool", "platform", "framework",
+    "agent", "system", "benchmark", "service", "assistant", "api",
+}
+
+
+def _match_repair_token(token):
+    return token.strip(".,;:!?\"'()[]").lower()
+
+
+def ocr_match_repair(text):
+    """Return a repaired copy of normalized text used only for matching.
+
+    A standalone "al" (or the "a1" road/AI confusion) becomes "ai" only
+    when the next token is an AI-noun AND an AI-flavored token appears
+    within the two previous tokens. Names such as "Albert", roads like
+    "A1", and other ordinary words are never rewritten.
+    """
+    tokens = text.split(" ")
+    repaired = []
+
+    for index, token in enumerate(tokens):
+        low = _match_repair_token(token)
+        if low in ("al", "a1"):
+            next_token = ""
+            for later in tokens[index + 1:]:
+                candidate = _match_repair_token(later)
+                if candidate:
+                    next_token = candidate
+                    break
+            previous = [
+                _match_repair_token(item)
+                for item in tokens[max(0, index - 2):index]
+            ]
+            if next_token in AI_NOUN_TOKENS and any(
+                word in AI_FLAVOR_TOKENS for word in previous
+            ):
+                repaired.append("ai")
+                continue
+        repaired.append(token)
+
+    return " ".join(repaired)
+
+
 def classify_text(text):
     normalized = re.sub(r"\s+", " ", text.lower()).strip()
+    normalized = ocr_match_repair(normalized)
 
     def contains_term(term):
         pattern = r"(?<!\w)" + re.escape(term.lower()) + r"(?!\w)"
@@ -787,7 +849,7 @@ def classify_text(text):
     score += min(len(strong_matches) * 35, 50)
 
     # Distinct meaningful topic signals.
-    score += min(len(meaningful_matches) * 10, 20)
+    score += min(len(meaningful_matches) * 15, 40)
 
     # Generic keyword matches contribute very little.
     score += min(len(unique_matches) * 2, 6)

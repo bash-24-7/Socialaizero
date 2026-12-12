@@ -11,10 +11,10 @@ import time
 from pathlib import Path
 
 import requests
-from dotenv import dotenv_values, load_dotenv
+
+from secrets_loader import get_secret
 
 BASE_DIR = Path.home() / "SocialAI-Zero"
-ENV_FILE = BASE_DIR / ".env"
 DEFAULT_SYSTEM_FILE = BASE_DIR / "ai" / "system_prompt.txt"
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -26,14 +26,11 @@ REQUEST_TIMEOUT = 90
 MAX_RETRIES = 3
 RETRYABLE_STATUSES = (429, 500, 502, 503, 504)
 
-load_dotenv(dotenv_path=ENV_FILE)
 
 
 def get_api_key():
     """Read the configured Gemini key without ever printing its value."""
-    return dotenv_values(ENV_FILE).get("GEMINI_API_KEY") or os.getenv(
-        "GEMINI_API_KEY"
-    )
+    return get_secret("GEMINI_API_KEY")
 
 
 def _resolve_instructions(system_instruction, system_file):
@@ -62,7 +59,8 @@ def ask_gemini(
     api_key = get_api_key()
     if not api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY is missing. Check your project .env file."
+            "GEMINI_API_KEY is missing from the process environment, private "
+            "secrets file, or legacy project .env."
         )
 
     instructions = _resolve_instructions(system_instruction, system_file)
@@ -134,4 +132,64 @@ def ask_gemini(
                 f"Gemini network request failed: {error}"
             ) from error
 
+    raise RuntimeError("Gemini request failed after all retries.")
+
+
+def ask_gemini_with_payload(payload, api_key=None):
+    """Send a fully built ``generateContent`` payload and return text.
+
+    Shared by ``ask_gemini`` and the multimodal vision path. The payload is
+    returned as-is (never mutated by logging); caller is responsible for
+    payload shape (systemInstruction/contents/generationConfig).
+    """
+    api_key = api_key or get_api_key()
+    if not api_key:
+        raise RuntimeError(
+            "GEMINI_API_KEY is missing from the process environment, private "
+            "secrets file, or legacy project .env."
+        )
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+    }
+    for attempt in range(MAX_RETRIES):
+        try:
+            response = requests.post(
+                GEMINI_URL,
+                headers=headers,
+                json=payload,
+                timeout=REQUEST_TIMEOUT,
+            )
+            if response.status_code in RETRYABLE_STATUSES:
+                if attempt < MAX_RETRIES - 1:
+                    wait = 3 * (attempt + 1)
+                    time.sleep(wait)
+                    continue
+            if not response.ok:
+                raise RuntimeError(
+                    f"Gemini API HTTP {response.status_code}: "
+                    f"{response.text[:1000]}"
+                )
+            data = response.json()
+            candidates = data.get("candidates", [])
+            if not candidates:
+                feedback = data.get("promptFeedback", {})
+                raise RuntimeError(
+                    "Gemini returned no response candidate. "
+                    f"Feedback: {feedback}"
+                )
+            parts = candidates[0].get("content", {}).get("parts", [])
+            answer = "\n".join(
+                part.get("text", "") for part in parts if part.get("text")
+            ).strip()
+            if not answer:
+                raise RuntimeError("Gemini returned an empty text response.")
+            return answer
+        except requests.RequestException as error:
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(3 * (attempt + 1))
+                continue
+            raise RuntimeError(
+                f"Gemini network request failed: {error}"
+            ) from error
     raise RuntimeError("Gemini request failed after all retries.")

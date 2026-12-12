@@ -7,8 +7,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
+from xml.etree import ElementTree
 from PIL import Image, ImageOps
 
+import candidate_store
 from screen_analyzer import classify_text
 from android_control import capture_screen
 
@@ -20,6 +22,52 @@ THRESHOLD = 35
 TOP_LIMIT = 150
 BOTTOM_LIMIT = 2380
 MIN_CONFIDENCE = 20
+
+# X (Twitter) post URL pattern for extracting native post identity from
+# hierarchy link nodes. X Android app renders post timestamps and share
+# controls as clickable links whose URLs follow this pattern.  Both platform
+# names and their subdomains are aliases for the same publishing platform.
+X_PLATFORM_NAME = "X"
+X_PLATFORM_DOMAIN = "x.com"
+_X_POST_URL_RE = re.compile(
+    r"https?://(?:[a-z0-9-]+\.)*(?:x\.com|twitter\.com)"
+    r"(?::\d+)?/([^/]+)/status/(\d+)",
+    re.IGNORECASE,
+)
+
+
+def _ensure_x_platform_identity(post):
+    """Attach the canonical X platform identity to a captured post."""
+    if not isinstance(post, dict):
+        return post
+    post["platform"] = X_PLATFORM_NAME
+    post["platform_domain"] = X_PLATFORM_DOMAIN
+    return post
+
+
+def _extract_x_post_identity(nodes, handle):
+    """Extract status_id and post_url from X hierarchy link nodes.
+
+    Scans region nodes for X post URL patterns
+    (https://x.com/{handle}/status/{status_id}). Returns (status_id, post_url)
+    or (None, None) when no matching link is found.
+    """
+    if not handle:
+        return None, None
+    handle_lower = handle.lstrip("@").lower()
+    for node in nodes:
+        text = (node.get("text") or "").strip()
+        desc = (node.get("desc") or "").strip()
+        for value in (text, desc):
+            match = _X_POST_URL_RE.search(value)
+            if match:
+                matched_handle = match.group(1).lower()
+                status_id = match.group(2)
+                if matched_handle == handle_lower:
+                    return status_id, (
+                        f"https://x.com/{match.group(1)}/status/{status_id}"
+                    )
+    return None, None
 
 
 
@@ -72,21 +120,26 @@ def extract_words(path):
         with tempfile.TemporaryDirectory(dir=PROJECT / "output") as temp_dir:
             ocr_path = Path(temp_dir) / "ocr.png"
             processed.save(ocr_path, format="PNG")
-            result = subprocess.run(
-                [
-                    "tesseract",
-                    str(ocr_path),
-                    "stdout",
-                    "-l",
-                    "eng",
-                    "--psm",
-                    "6",
-                    "tsv",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
+            try:
+                result = subprocess.run(
+                    [
+                        "tesseract",
+                        str(ocr_path),
+                        "stdout",
+                        "-l",
+                        "eng",
+                        "--psm",
+                        "6",
+                        "tsv",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(
+                    f"OCR timed out on screenshot: {path}"
+                ) from error
     finally:
         processed.close()
 
@@ -182,12 +235,16 @@ def clean_ocr_line(line):
 
     cleaned = " ".join(tokens).strip()
 
-    # Remove the feed's expansion control from post text. Tolerate OCR case
-    # and spacing variants, but match ONLY the exact "show more" control.
-    # "View more" is a false positive and must stay in the post text.
+    # Remove exact expansion controls from post text. A trailing "Show more"
+    # is removed wherever it occurs in the OCR line. An exact standalone
+    # "View more" is also removed: X uses it as an unresolved expansion
+    # control, so it must not leak into post text. "View more" embedded in
+    # ordinary prose remains content.
     cleaned = re.sub(
         r"\bshow\s+more\s*$", "", cleaned, flags=re.IGNORECASE
     ).strip()
+    if re.fullmatch(r"view\s+more", cleaned, flags=re.IGNORECASE):
+        cleaned = ""
 
     return cleaned
 
@@ -246,6 +303,32 @@ def detect_show_more_button(line):
     return None
 
 
+def _is_exact_expandable_control(control):
+    """True only for a verified, exact ``Show more`` control."""
+    return (
+        isinstance(control, dict)
+        and str(control.get("text") or "").strip().lower() == "show more"
+        and control.get("tap_available") is not False
+    )
+
+
+def _unresolved_view_more_control(source):
+    """Describe an exact standalone X ``View more`` control safely.
+
+    The control is intentionally not tappable: no coordinates are emitted,
+    and callers must fail closed rather than guessing a tap target.
+    """
+    return {
+        "text": "View more",
+        "source": source,
+        "tap_available": False,
+        "reason": (
+            "unresolved standalone X View more expansion control; "
+            "no verified tap target"
+        ),
+    }
+
+
 def detect_posts(lines):
     posts = []
     current = None
@@ -254,6 +337,7 @@ def detect_posts(lines):
     for line in lines:
         text = line["text"]
         lower = text.lower()
+        is_view_more_control = lower.strip() == "view more"
         top = line["top"]
         bottom = top + max(w["height"] for w in line["words"])
 
@@ -300,7 +384,10 @@ def detect_posts(lines):
                 "bottom": bottom,
                 "lines": [],
                 "body_line_count": 0,
-                "last_body_bottom": None
+                "last_body_bottom": None,
+                # An explicit state is always recorded: a post is only
+                # truncated when a truncation control is actually seen.
+                "completeness": "COMPLETE",
             }
 
         current["lines"].append(text)
@@ -308,6 +395,15 @@ def detect_posts(lines):
         if not is_author and top > current["top"]:
             cleaned = clean_ocr_line(line)
             button = detect_show_more_button(line)
+
+            if is_view_more_control:
+                # Exact standalone X control: preserve the unresolved state,
+                # remove its label from content, and never manufacture a tap
+                # target from it.
+                current["show_more"] = _unresolved_view_more_control(
+                    "ocr-standalone"
+                )
+                current["completeness"] = "TRUNCATED"
 
             if button is not None:
                 last_body_bottom = current["last_body_bottom"]
@@ -399,112 +495,185 @@ def detect_article_cards(lines, existing_posts):
             ),
             "type": "ARTICLE_CARD",
             "publisher_domain": domain,
+            "completeness": "COMPLETE",
         })
 
     return cards
 
 
-def _load_saved_posts():
+def _load_saved_posts(save_file=None):
     """Load and validate the saved candidate list without modifying it."""
-    SAVE_FILE.parent.mkdir(parents=True, exist_ok=True)
-
-    if not SAVE_FILE.exists():
-        return []
-
-    try:
-        existing = json.loads(SAVE_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise RuntimeError(
-            f"Existing capture file cannot be read safely: {error}"
-        )
-
-    if not isinstance(existing, list):
-        raise RuntimeError(
-            "Existing capture file is not a JSON list. Original preserved."
-        )
-
-    if not all(isinstance(item, dict) for item in existing):
-        raise RuntimeError(
-            "Existing capture file contains invalid entries. Original preserved."
-        )
-
-    return existing
+    save_file = Path(save_file) if save_file is not None else SAVE_FILE
+    # CandidateStoreError remains a RuntimeError for compatibility, while
+    # also exposing the shared fail-closed error type to new callers.
+    return candidate_store.load_candidates(save_file)
 
 
-def _write_saved_posts(posts):
-    """Atomically replace the saved candidate list."""
-    temporary_file = SAVE_FILE.with_suffix(".json.tmp")
-    try:
-        temporary_file.write_text(
-            json.dumps(posts, indent=2, ensure_ascii=False),
-            encoding="utf-8"
-        )
-        temporary_file.replace(SAVE_FILE)
-    finally:
-        if temporary_file.exists():
-            temporary_file.unlink()
+def _write_saved_posts(posts, save_file=None):
+    """Atomically replace the saved candidate list under the shared lock."""
+    save_file = Path(save_file) if save_file is not None else SAVE_FILE
+    candidate_store.write_candidates(save_file, posts)
+
+
+def compute_candidate_id(author, text):
+    """Return a stable candidate ID from author/text only.
+
+    Uses a JSON array so separators inside author/text cannot produce
+    ambiguous identities. Deliberately excludes timestamps, screen data,
+    and random values.
+    """
+    return candidate_store.compute_candidate_id(author, text)
+
+
+def _ensure_candidate_id(post):
+    """Assign a deterministic candidate_id when one is missing."""
+    if not isinstance(post, dict):
+        return post
+
+    existing = post.get("candidate_id")
+    if isinstance(existing, str) and existing.strip():
+        return post
+
+    post["candidate_id"] = compute_candidate_id(
+        post.get("author"), post.get("text")
+    )
+    return post
 
 
 def save_posts(posts):
-    existing = _load_saved_posts()
+    """Append valid new posts in one locked read-modify-write transaction."""
+    if not isinstance(posts, list):
+        raise ValueError("Posts to save must be a list.")
 
-    known = {
-        (item.get("author"), item.get("text"))
-        for item in existing
-    }
+    def apply(existing):
+        known = {
+            (item.get("author"), item.get("text"))
+            for item in existing
+        }
+        added = 0
 
-    updated = list(existing)
-    added = 0
+        for post in posts:
+            if not isinstance(post, dict):
+                continue
+            identity = (post.get("author"), post.get("text"))
 
-    for post in posts:
-        identity = (post.get("author"), post.get("text"))
+            if not all(
+                isinstance(value, str) and value.strip()
+                for value in identity
+            ):
+                continue
 
-        if not all(isinstance(value, str) and value.strip() for value in identity):
-            continue
+            _ensure_candidate_id(post)
+            _ensure_x_platform_identity(post)
+            candidate_store.bind_candidate_claim(post)
 
-        if identity in known:
-            continue
+            if identity in known:
+                continue
 
-        saved_post = dict(post)
-        saved_post["captured_at"] = datetime.now(timezone.utc).isoformat()
+            saved_post = dict(post)
+            saved_post["captured_at"] = datetime.now(timezone.utc).isoformat()
 
-        updated.append(saved_post)
-        known.add(identity)
-        added += 1
+            existing.append(saved_post)
+            known.add(identity)
+            added += 1
 
-    if added:
-        _write_saved_posts(updated)
+        return added
 
-    return added
+    return candidate_store.mutate_candidates(SAVE_FILE, apply)
 
 
 def update_saved_posts(posts):
     """Merge enriched fields into existing records without adding new ones."""
-    existing = _load_saved_posts()
-    if not existing:
-        return 0
+    if not isinstance(posts, list):
+        raise ValueError("Posts to update must be a list.")
 
-    index = {
-        (item.get("author"), item.get("text")): item
-        for item in existing
-    }
+    def apply(existing):
+        if not existing:
+            return 0
 
-    updated = 0
-    for post in posts:
-        identity = (post.get("author"), post.get("text"))
-        current = index.get(identity)
-        if current is None:
-            continue
+        index = {
+            (item.get("author"), item.get("text")): position
+            for position, item in enumerate(existing)
+        }
 
-        merged = dict(current)
-        merged.update(post)
-        index[identity] = merged
-        updated += 1
+        updated = 0
+        for post in posts:
+            if not isinstance(post, dict):
+                continue
+            identity = (post.get("author"), post.get("text"))
+            position = index.get(identity)
+            if position is None:
+                continue
 
-    if updated:
-        _write_saved_posts(list(index.values()))
+            _ensure_candidate_id(post)
+            _ensure_x_platform_identity(post)
+            current = existing[position]
+            merged = dict(current)
+            merged.update(post)
 
-    return updated
+            current_id = current.get("candidate_id")
+            if isinstance(current_id, str) and current_id.strip():
+                merged["candidate_id"] = current_id
+            candidate_store.bind_candidate_claim(merged)
+            # If current has no valid ID, keep the incoming valid ID already
+            # merged from `post`; if both are missing, generate deterministically.
+
+            existing[position] = merged
+            index[identity] = position
+            updated += 1
+
+        for item in existing:
+            before = item.get("candidate_id")
+            if not (isinstance(before, str) and before.strip()):
+                item["candidate_id"] = compute_candidate_id(
+                    item.get("author"), item.get("text")
+                )
+
+        return updated
+
+    return candidate_store.mutate_candidates(SAVE_FILE, apply)
+
+
+def backfill_candidate_ids(save_file=None):
+    """Backfill deterministic candidate IDs for legacy records.
+
+    Assigns ``compute_candidate_id(author, text)`` to records that lack a
+    non-empty ``candidate_id``. Existing IDs are kept unchanged. The file
+    is written atomically only when at least one record changed.
+
+    Returns a list of ``{"index": int, "candidate_id": str}`` entries for
+    each record that received a new ID.
+    """
+    save_file = Path(save_file) if save_file is not None else SAVE_FILE
+    assigned = []
+
+    def apply(posts):
+        for index, post in enumerate(posts):
+            if not isinstance(post, dict):
+                continue
+
+            author = post.get("author")
+            text = post.get("text")
+            if not (
+                isinstance(author, str)
+                and author.strip()
+                and isinstance(text, str)
+                and text.strip()
+            ):
+                continue
+
+            existing = post.get("candidate_id")
+            if isinstance(existing, str) and existing.strip():
+                continue
+
+            _ensure_candidate_id(post)
+
+            after = post.get("candidate_id")
+            if isinstance(after, str) and after.strip():
+                assigned.append({"index": index, "candidate_id": after})
+        return assigned
+
+    return candidate_store.mutate_candidates(save_file, apply)
 
 
 def analyze(path, dry_run=False, return_details=False):
@@ -572,6 +741,8 @@ def analyze(path, dry_run=False, return_details=False):
             "author": cleaned_author,
             "source_type": post.get("type", "SOCIAL_POST"),
             "publisher_domain": post.get("publisher_domain"),
+            "platform": X_PLATFORM_NAME,
+            "platform_domain": X_PLATFORM_DOMAIN,
             "text": content,
             "categories": result["categories"],
             "matched_terms": result["matched_terms"],
@@ -589,8 +760,16 @@ def analyze(path, dry_run=False, return_details=False):
                 "bottom": post["bottom"]
             },
             "show_more": post.get("show_more"),
+            "completeness": post.get("completeness"),
             "screenshot_sha256": screenshot_hash
         }
+        _ensure_candidate_id(candidate)
+        # Record the extraction validation state on the candidate itself.
+        # Downstream gates require an explicit VALID extraction and a
+        # COMPLETE post; a missing state is never treated as usable.
+        candidate["validation_status"] = validate_post_record(
+            candidate
+        )["validation_status"]
         all_candidates.append(candidate)
 
         if (
@@ -604,9 +783,13 @@ def analyze(path, dry_run=False, return_details=False):
             category in ("AI & Machine Learning", "Technology News")
             for category in result["categories"]
         )
+        expansion_control = post.get("show_more")
+        expansion_is_exact_show_more = _is_exact_expandable_control(
+            expansion_control
+        )
         if (
             post.get("type") != "ARTICLE_CARD"
-            and post.get("show_more") is not None
+            and expansion_is_exact_show_more
             and result["relevance_score"] >= 10
             and relevant_category
             and not result["is_likely_ad"]
@@ -643,6 +826,558 @@ def analyze(path, dry_run=False, return_details=False):
             "posts": all_candidates,
         }
     return qualified
+
+
+# --- Hierarchy-based extraction (Parts C4/D) --------------------------
+#
+# Real-device evidence (2026-11-23, output/audit_2026-11-23/
+# device_evidence/): X renders each post as a header row (display name,
+# @handle, "· age"), full-text body nodes, and an engagement row of
+# Reply/Repost/Like/Impressions content-desc nodes with adjacent count
+# text nodes. The hierarchy gives complete text and correct attribution;
+# OCR is a complementary fallback only.
+
+_HANDLE_RE = re.compile(r"^@[A-Za-z0-9_]{1,30}$")
+_BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+_ENGAGEMENT_LABELS = {
+    "reply": "replies",
+    "repost": "reposts",
+    "like": "likes",
+    "impressions": "views",
+}
+_AD_MARKERS = {"ad", "promoted", "sponsored"}
+_MEDIA_DESCS = {"image": "image", "video": "video", "gif": "gif"}
+_CONTROL_TEXTS = {
+    "show more", "view more", "follow", "following", "reply", "share"
+}
+
+# A header above this row is a partially scrolled-in post (cropped).
+HIERARCHY_TOP_CROP = 40
+
+
+def _parse_hierarchy_nodes(xml):
+    """Parse uiautomator XML into flat node dicts; [] when malformed."""
+    if not isinstance(xml, str) or not xml.strip():
+        return []
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError:
+        return []
+    # Only a document whose root is the Android <hierarchy> root is
+    # trustworthy as UI evidence; other roots never establish identity.
+    if root.tag != "hierarchy":
+        return []
+    nodes = []
+    for element in root.iter("node"):
+        match = _BOUNDS_RE.search(element.get("bounds", ""))
+        if not match:
+            continue
+        left, top, right, bottom = (int(value) for value in match.groups())
+        nodes.append({
+            "text": element.get("text", ""),
+            "desc": element.get("content-desc", ""),
+            "left": left,
+            "top": top,
+            "right": right,
+            "bottom": bottom,
+            "clickable": element.get("clickable") == "true",
+            "selected": element.get("selected") == "true",
+        })
+    return nodes
+
+
+def _same_row(first, second, tolerance=15):
+    return abs(first["top"] - second["top"]) <= tolerance
+
+
+def _engagement_unavailable():
+    return {
+        key: {"value": None, "source": "unavailable", "status": "unavailable"}
+        for key in ("replies", "reposts", "likes", "views")
+    }
+
+
+def extract_posts_from_hierarchy(xml):
+    """Extract structured post records from the Android UI hierarchy.
+
+    Boundaries come from author header rows (@handle + age); text,
+    timestamp, and engagement are attributed only within their own
+    post region. Quoted posts are kept separate. Missing metadata stays
+    None — nothing is invented. Returns [] for empty/malformed XML.
+    """
+    nodes = _parse_hierarchy_nodes(xml)
+    if not nodes:
+        return []
+
+    headers = []
+    for index, node in enumerate(nodes):
+        text = node["text"].strip()
+        if not _HANDLE_RE.fullmatch(text):
+            continue
+        name = None
+        age = None
+        for other in nodes:
+            if other is node or not other["text"].strip():
+                continue
+            if not _same_row(other, node):
+                continue
+            other_text = other["text"].strip()
+            if (
+                other["left"] < node["left"]
+                and other["left"] >= 150
+                and not other_text.startswith(("@", "·"))
+                and not re.fullmatch(r"\d+[KMBkmb]?", other_text)
+            ):
+                if name is None or other["left"] > name["left"]:
+                    name = other
+            elif other["left"] > node["left"] and other_text.startswith("·"):
+                age = other
+        headers.append({
+            "handle_node": node,
+            "handle": text,
+            "name": name["text"].strip() if name else None,
+            "age": age["text"].strip() if age else None,
+            "top": node["top"],
+            "bottom": node["bottom"],
+        })
+
+    headers.sort(key=lambda header: header["top"])
+    screen_bottom = max(node["bottom"] for node in nodes)
+
+    # A header appearing before the previous post's engagement row is a
+    # quoted post inside that post, not a new standalone post.
+    engagement_tops = []
+    for index, header in enumerate(headers):
+        next_top = (
+            headers[index + 1]["top"]
+            if index + 1 < len(headers) else screen_bottom
+        )
+        row_tops = [
+            node["top"] for node in nodes
+            if node["desc"].strip().lower() in _ENGAGEMENT_LABELS
+            and header["bottom"] <= node["top"] < next_top
+        ]
+        engagement_tops.append(min(row_tops) if row_tops else next_top)
+    nested = [
+        index > 0 and header["top"] <= engagement_tops[index - 1]
+        for index, header in enumerate(headers)
+    ]
+
+    posts = []
+    for index, header in enumerate(headers):
+        if nested[index]:
+            continue
+        region_end = screen_bottom
+        for other_index in range(index + 1, len(headers)):
+            if not nested[other_index]:
+                region_end = headers[other_index]["top"]
+                break
+        region = [
+            node for node in nodes
+            if header["top"] <= node["top"] < region_end
+        ]
+
+        # A nested handle row inside the region is a quoted post.
+        quoted = None
+        inner_headers = [
+            other for other in headers
+            if other is not header
+            and header["top"] < other["top"] < region_end
+        ]
+        text_end = region_end
+        if inner_headers:
+            inner = inner_headers[0]
+            text_end = inner["top"]
+            inner_region = [
+                node for node in nodes
+                if inner["top"] <= node["top"] < region_end
+            ]
+            quoted_text = " ".join(
+                node["text"] for node in inner_region
+                if node["text"].strip()
+                and node["top"] > inner["bottom"]
+                and node["left"] >= 150
+                and node["text"].strip().lower() not in _CONTROL_TEXTS
+            ).strip()
+            quoted = {
+                "author_name": inner["name"],
+                "author_handle": inner["handle"],
+                "timestamp_display": inner["age"],
+                "text": quoted_text or None,
+            }
+
+        # Engagement: count text nodes beside the labeled desc nodes.
+        engagement = _engagement_unavailable()
+        engagement_tops = []
+        for node in region:
+            label = _ENGAGEMENT_LABELS.get(node["desc"].strip().lower())
+            if not label:
+                continue
+            engagement_tops.append(node["top"])
+            for other in region:
+                if (
+                    other["text"].strip()
+                    and _same_row(other, node, tolerance=12)
+                    and other["left"] >= node["right"] - 5
+                    and other["left"] <= node["right"] + 130
+                ):
+                    engagement[label] = {
+                        "value": other["text"].strip(),
+                        "source": "hierarchy",
+                        "status": "extracted",
+                    }
+                    break
+
+        body_parts = []
+        media_type = None
+        is_ad = False
+        show_more = None
+        body_bottom = header["bottom"]
+        for node in region:
+            desc_low = node["desc"].strip().lower()
+            text_low = node["text"].strip().lower()
+            if desc_low in _MEDIA_DESCS and node["top"] > header["bottom"]:
+                media_type = _MEDIA_DESCS[desc_low]
+            if text_low in _AD_MARKERS or desc_low in _AD_MARKERS:
+                is_ad = True
+            if node["top"] <= header["bottom"] or node["top"] >= text_end:
+                continue
+            if any(abs(node["top"] - top) <= 12 for top in engagement_tops):
+                continue
+            expansion_text_low = (
+                text_low
+                if text_low in {"show more", "view more"}
+                else desc_low
+            )
+            if expansion_text_low in {"show more", "view more"}:
+                control_text = node["text"].strip() or node["desc"].strip()
+                if expansion_text_low == "show more":
+                    show_more = {
+                        "text": control_text,
+                        "left": node["left"],
+                        "top": node["top"],
+                        "right": node["right"],
+                        "bottom": node["bottom"],
+                        "center_x": round((node["left"] + node["right"]) / 2),
+                        "center_y": round((node["top"] + node["bottom"]) / 2),
+                        "source": "hierarchy",
+                    }
+                else:
+                    # Exact standalone X control. It is unresolved and
+                    # non-tappable; omitting coordinates prevents any caller
+                    # from turning a control label into an arbitrary tap.
+                    show_more = _unresolved_view_more_control(
+                        "hierarchy-standalone"
+                    )
+                continue
+            if not node["text"].strip():
+                continue
+            if text_low in _AD_MARKERS:
+                continue
+            if text_low in _CONTROL_TEXTS:
+                continue
+            if node["left"] < 150:
+                continue
+            if quoted and node["top"] >= text_end:
+                continue
+            body_parts.append(node["text"])
+            body_bottom = max(body_bottom, node["bottom"])
+
+        text = " ".join(part.strip() for part in body_parts).strip()
+
+        # Real device evidence (2026-11-23): X sometimes renders the
+        # expansion control INSIDE the post's own text node, e.g.
+        # "...interested in getting hands-on. Show more". Strip only an
+        # exact trailing "Show more" (never an inline "View more" phrase,
+        # never a mid-sentence phrase) and record it as a non-tappable
+        # control:
+        # the hierarchy has no separate bounds for it, so the expansion
+        # path's coordinate/confidence checks fail closed instead of
+        # tapping the middle of the paragraph.
+        if show_more is None and re.search(
+            r"\bshow\s+more\s*$", text, flags=re.IGNORECASE
+        ):
+            text = re.sub(
+                r"\bshow\s+more\s*$", "", text, flags=re.IGNORECASE
+            ).rstrip()
+            show_more = {
+                "text": "Show more",
+                "source": "hierarchy-inline",
+                "tap_available": False,
+                "reason": (
+                    "inline control: no separate bounds in the UI hierarchy"
+                ),
+            }
+
+        if show_more is not None:
+            completeness = "TRUNCATED"
+        elif header["top"] < HIERARCHY_TOP_CROP or body_bottom >= BOTTOM_LIMIT:
+            completeness = "INCOMPLETE"
+        else:
+            completeness = "COMPLETE"
+
+        posts.append({
+            "author_name": header["name"],
+            "author_handle": header["handle"],
+            "author": (
+                f"{header['name']} {header['handle']}".strip()
+                if header["name"] else header["handle"]
+            ),
+            "timestamp_display": header["age"],
+            "text": text,
+            "engagement": engagement,
+            "media_type": media_type,
+            "is_ad": is_ad,
+            "quoted_post": quoted,
+            "show_more": show_more,
+            "completeness": completeness,
+            "author_association": "trusted",
+            "extraction_source": "hierarchy",
+            "platform": X_PLATFORM_NAME,
+            "platform_domain": X_PLATFORM_DOMAIN,
+            "screen_region": {
+                "top": header["top"],
+                "bottom": max(body_bottom, region_end - 1),
+            },
+        })
+        # Extract native X post identity from hierarchy link nodes.
+        status_id, post_url = _extract_x_post_identity(region, header.get("handle"))
+        posts[-1]["status_id"] = status_id
+        posts[-1]["post_url"] = post_url
+
+    return posts
+
+
+def capture_is_verified(record):
+    """Shared fail-closed predicate for a complete, verified capture.
+
+    Positive ``capture_evidence`` is mandatory. Status labels by themselves
+    are not proof, and records without evidence are not silently grandfathered
+    as legacy captures. Evidence must additionally prove that the capture did
+    not end in review and, for the method-independent label, that the
+    hierarchy proof succeeded.
+    """
+    if not isinstance(record, dict):
+        return False
+    # Repair (XML-first milestone): a post with a recorded completeness
+    # state must be COMPLETE. TRUNCATED/INCOMPLETE/NEEDS_REVIEW can never
+    # count as verified, so they never reach downstream gates.
+    completeness = record.get("completeness")
+    if completeness is not None and completeness != "COMPLETE":
+        return False
+    # Repair: an unresolved expansion control (e.g. hierarchy-inline
+    # "Show more" or standalone "View more", tap_available=False)
+    # invalidates the capture.
+    show_more = record.get("show_more")
+    if isinstance(show_more, dict) and show_more.get("tap_available") is False:
+        return False
+    if record.get("stitch_status") != "STITCH_VERIFIED":
+        return False
+    if record.get("capture_status") not in {
+        "CAPTURE_COMPLETE_SINGLE_SCREEN",
+        "CAPTURE_COMPLETE_MULTISCREEN",
+        "CAPTURE_COMPLETE_VERIFIED",
+    }:
+        return False
+    evidence = record.get("capture_evidence")
+    if not isinstance(evidence, dict) or not evidence:
+        # Label-only records are not capture proof. There is intentionally no
+        # implicit legacy migration path here: arbitrary records must not be
+        # accepted merely because they carry successful-looking labels.
+        return False
+    if evidence.get("status") not in {
+        "CAPTURE_COMPLETE_SINGLE_SCREEN",
+        "CAPTURE_COMPLETE_MULTISCREEN",
+        "CAPTURE_COMPLETE_VERIFIED",
+        "STITCH_VERIFIED",
+    }:
+        return False
+    if evidence.get("review_reasons"):
+        return False
+    if (
+        evidence.get("status") == "CAPTURE_COMPLETE_VERIFIED"
+        or evidence.get("capture_status") == "CAPTURE_COMPLETE_VERIFIED"
+    ):
+        proof = evidence.get("hierarchy_proof") or {}
+        if proof.get("verified") is not True:
+            return False
+    return True
+
+
+def promote_capture_completeness(post, capture):
+    """Promote a truncated post only on positively verified full capture.
+
+    Never changes identity or completeness when the author association is
+    uncertain, the stitch is unverified, the capture stopped at a screen
+    budget, contamination/coverage review is pending, or the beginning/end
+    of the post was not proven. ``capture_status`` alone is not enough:
+    multi-screen captures always carry that label even when incomplete.
+    Original evidence is attached for audit; the caller still runs every
+    downstream validation gate.
+    """
+    out = dict(post)
+    _ensure_x_platform_identity(out)
+    if not isinstance(capture, dict):
+        return out
+    # Always preserve capture evidence for audit, even when it does not earn
+    # promotion; downstream gates must see the unverified state.
+    out["capture_status"] = capture.get("capture_status")
+    out["stitch_status"] = capture.get("stitch_status")
+    out["capture_evidence"] = capture
+    if capture.get("reason"):
+        out["capture_reason"] = capture.get("reason")
+    if capture.get("review_reasons"):
+        out["capture_review_reasons"] = list(capture["review_reasons"])
+    if out.get("author_association") != "trusted":
+        return out
+    if capture.get("capture_status") not in {
+        "CAPTURE_COMPLETE_SINGLE_SCREEN",
+        "CAPTURE_COMPLETE_MULTISCREEN",
+        "CAPTURE_COMPLETE_VERIFIED",
+    }:
+        return out
+    if capture.get("stitch_status") != "STITCH_VERIFIED":
+        return out
+    if capture.get("status") not in {
+        "CAPTURE_COMPLETE_SINGLE_SCREEN",
+        "STITCH_VERIFIED",
+        "CAPTURE_COMPLETE_VERIFIED",
+    }:
+        return out
+    if capture.get("capture_status") == "CAPTURE_COMPLETE_VERIFIED":
+        # Method-independent promotion requires an explicit, positively
+        # proven hierarchy result (author, identity, beginning/middle/end,
+        # boundary and reading order). The status label alone is insufficient.
+        proof = capture.get("hierarchy_proof") or {}
+        if proof.get("verified") is not True:
+            return out
+        if proof.get("reasons"):
+            return out
+        if capture.get("coverage", {}).get("middle") is not True:
+            return out
+    if capture.get("end_reason") in {"max_screens", "interrupted"}:
+        return out
+    coverage = capture.get("coverage") or {}
+    if coverage.get("beginning") is not True or coverage.get("end") is not True:
+        return out
+    if capture.get("review_reasons"):
+        return out
+    # A known-truncated post cannot be proven complete from OCR alone: the
+    # final visible line may still be the collapsed tail. Only hierarchy
+    # text (post-expansion) or a post never known to be truncated may
+    # promote from OCR.
+    if (
+        capture.get("text_source") == "ocr"
+        and (
+            out.get("show_more")
+            or out.get("completeness") == "TRUNCATED"
+        )
+    ):
+        return out
+    text = str(capture.get("text") or out.get("text") or "").strip()
+    if not text:
+        return out
+    out["text"] = text
+    out["completeness"] = "COMPLETE"
+    out["capture_status"] = capture["capture_status"]
+    out["stitch_status"] = capture["stitch_status"]
+    out["capture_evidence"] = capture
+    return out
+
+
+def post_fingerprint(record):
+    """Deterministic dedup key: source ID first, else normalized identity.
+
+    Normalization (lowercase, collapsed whitespace) makes the key stable
+    across OCR case/spacing noise without merging genuinely different
+    posts. The original text is never modified.
+    """
+    status_id = record.get("status_id")
+    if isinstance(status_id, str) and status_id.strip():
+        return "id:" + status_id.strip()
+    handle = (record.get("author_handle") or "").strip().lower()
+    name = " ".join((record.get("author_name") or "").split()).lower()
+    author = handle or name
+    text = " ".join((record.get("text") or "").split()).lower()
+    text = re.sub(r"\bshow\s+more\s*$", "", text).strip()
+    identity = json.dumps([author, text], separators=(",", ":"), ensure_ascii=False)
+    return "fp:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+
+
+def validate_post_record(record, topic_terms=None):
+    """Validation gates (Part D1). Returns status + explicit reasons.
+
+    REJECTED records must never be promoted to candidates; NEEDS_REVIEW
+    records are stored separately for human inspection. Links and media
+    alone are not rejection reasons — the actual post is evaluated.
+    """
+    reasons = []
+    review_reasons = []
+
+    region = record.get("screen_region")
+    if not (
+        isinstance(region, dict)
+        and isinstance(region.get("top"), (int, float))
+        and isinstance(region.get("bottom"), (int, float))
+    ):
+        reasons.append("NO_POST_BOUNDARY")
+
+    text = (record.get("text") or "").strip()
+    if not text:
+        reasons.append("NO_TEXT")
+
+    evidence = record.get("screenshot_sha256")
+    hierarchy_evidence = record.get("hierarchy_evidence")
+    if not (
+        (isinstance(evidence, str) and len(evidence) == 64)
+        or hierarchy_evidence
+    ):
+        reasons.append("NO_SOURCE_EVIDENCE")
+
+    if record.get("is_ad") or record.get("is_likely_ad"):
+        reasons.append("PROMOTED_AD")
+    if record.get("is_likely_spam"):
+        reasons.append("SPAM")
+
+    completeness = record.get("completeness")
+    if completeness == "INCOMPLETE":
+        reasons.append("INCOMPLETE_POST")
+    elif completeness == "TRUNCATED":
+        review_reasons.append("TRUNCATED_POST")
+    elif completeness != "COMPLETE":
+        # A missing or malformed completeness state is never usable: such a
+        # record is not promoted to a candidate.
+        review_reasons.append("COMPLETENESS_UNKNOWN")
+
+    if record.get("author_association") == "uncertain":
+        review_reasons.append("UNCERTAIN_AUTHOR_ASSOCIATION")
+
+    if topic_terms and text:
+        from screen_analyzer import ocr_match_repair
+        normalized = ocr_match_repair(
+            re.sub(r"\s+", " ", text.lower()).strip()
+        )
+        relevant = any(
+            re.search(
+                r"(?<!\w)" + re.escape(str(term).lower()) + r"(?!\w)",
+                normalized,
+            )
+            for term in topic_terms
+            if str(term).strip()
+        )
+        if not relevant:
+            reasons.append("NOT_RELEVANT_TO_TOPIC")
+
+    if reasons:
+        status = "REJECTED"
+    elif review_reasons:
+        status = "NEEDS_REVIEW"
+    else:
+        status = "VALID"
+    return {
+        "validation_status": status,
+        "rejection_reasons": reasons + review_reasons,
+    }
 
 
 if __name__ == "__main__":

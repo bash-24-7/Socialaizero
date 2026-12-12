@@ -1,8 +1,13 @@
 import subprocess
 import time
 import json
+import hashlib
+from pathlib import Path
+
+import candidate_store
 
 from android_control import (
+    ShizukuTimeoutError,
     launch_x_and_capture,
     scroll_x_and_capture,
     expand_x_post_and_capture,
@@ -41,6 +46,7 @@ def run_x_session(
         raise ValueError("Session duration must be a positive number.")
     if type(expand_posts) is not bool:
         raise TypeError("expand_posts must be True or False.")
+    strict_evidence_requested = strict_evidence
     if strict_evidence is None:
         strict_evidence = requires_evidence_verification()
     if type(strict_evidence) is not bool:
@@ -63,7 +69,14 @@ def run_x_session(
         or max_expansions <= 0
     ):
         raise ValueError("max_expansions must be a positive integer.")
-    if strict_evidence and not research_candidates:
+    if (
+        strict_evidence is True
+        and strict_evidence_requested is not None
+        and not research_candidates
+    ):
+        # An explicit strict-evidence request without research is a
+        # conflicting configuration. The default call (None) resolves to
+        # strict verification where research is a separate opt-in.
         raise ValueError(
             "Strict evidence verification requires research_candidates=True."
         )
@@ -231,7 +244,11 @@ def run_x_session(
         print("No qualifying candidates. Scrolling X...")
         try:
             screenshot = scroll_x_and_capture()
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, ShizukuTimeoutError):
+            # Only a genuine device timeout stops the session.  Other runtime
+            # failures (Shizuku unavailable, command failure, screenshot
+            # failure, programming errors) must propagate instead of being
+            # misreported as an empty successful session.
             print("X scroll timed out; stopping the session.")
             break
 
@@ -270,20 +287,51 @@ def run_x_session(
 
             print(f"Researching in-memory candidate {index}/{len(candidates_found)}...")
             try:
+                candidate_id = candidate.get("candidate_id")
+                if not isinstance(candidate_id, str) or not candidate_id.strip():
+                    raise ValueError(
+                        "Candidate has no candidate_id for research binding."
+                    )
+                claim_digest = candidate_store.bind_candidate_claim(
+                    candidate,
+                    require_complete=True,
+                )
                 report, report_path = research_topic(
                     topic=candidate.get("text", ""),
                     extra_context=json.dumps(
                         candidate.get("ai_review", {}),
                         ensure_ascii=False,
                     ),
+                    candidate_id=candidate_id,
+                    candidate_claim_sha256=claim_digest,
                 )
 
-                from pathlib import Path
-
-                research_data = json.loads(
-                    Path(report_path).read_text(encoding="utf-8")
-                )
+                report_path = Path(report_path)
+                report_bytes = report_path.read_bytes()
+                report_digest = hashlib.sha256(report_bytes).hexdigest()
+                research_data = json.loads(report_bytes.decode("utf-8"))
+                if not isinstance(research_data, dict):
+                    raise ValueError(
+                        "Research report must contain a JSON object."
+                    )
+                if research_data.get("candidate_id") != candidate_id:
+                    raise ValueError(
+                        "Research report candidate_id does not match the "
+                        "candidate."
+                    )
+                if research_data.get("candidate_claim_sha256") != claim_digest:
+                    raise ValueError(
+                        "Research report candidate claim digest does not match "
+                        "the candidate."
+                    )
                 candidate["research_report"] = str(report_path)
+                candidate["research_report_sha256"] = report_digest
+                candidate["research_candidate_id"] = candidate_id
+                candidate["research_sources_count"] = len(
+                    research_data.get("sources", [])
+                    if isinstance(research_data.get("sources", []), list)
+                    else []
+                )
                 candidate["research_status"] = (
                     "COMPLETED"
                     if research_data.get("status") == "completed"
@@ -303,6 +351,7 @@ def run_x_session(
                         verification = verify_research_data(
                             candidate,
                             research_data,
+                            research_report_sha256=report_digest,
                         )
                         candidate["evidence_verification"] = verification
                         candidate["evidence_verification_status"] = "COMPLETED"

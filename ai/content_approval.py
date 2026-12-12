@@ -1,6 +1,7 @@
-import json
-import os
 from pathlib import Path
+
+import candidate_store
+from research.evidence_verifier import validate_evidence_for_candidate
 
 BASE_DIR = Path.home() / "SocialAI-Zero"
 CANDIDATE_FILE = BASE_DIR / "output" / "trends" / "captured_posts.json"
@@ -13,13 +14,19 @@ AI_APPROVED_STATUSES = {
     "NEEDS_VERIFICATION",
 }
 
+# Retained for backwards compatibility only. Environment variables can no
+# longer disable evidence verification; the gate is always mandatory.
 STRICT_ENV_VAR = "SOCIALAI_REQUIRE_EVIDENCE_VERIFICATION"
 
 
 def requires_evidence_verification():
-    """Return True when the optional strict evidence gate is enabled."""
-    value = os.environ.get(STRICT_ENV_VAR, "")
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+    """Always True. Kept as a compatibility shim for existing callers.
+
+    Evidence verification used to be an optional, env-var-controlled mode.
+    It is now unconditionally required by check_content_approval(); no
+    environment variable can turn it off.
+    """
+    return True
 
 
 def _review_flags(post):
@@ -54,71 +61,28 @@ def _ai_review_status(post):
 def check_content_approval(post, require_verification=None):
     """Decide whether a candidate may generate review-ready content.
 
-    Default policy (``require_verification=False`` or unset):
-    the AI trend review is the approval gate. Research is optional grounding.
+    Evidence verification is now MANDATORY. ``require_verification`` is kept
+    only for API compatibility and is ignored: neither ``None`` nor an
+    explicit ``False`` (nor any environment variable) can weaken the gate.
 
-    Strict policy (``require_verification=True``):
-    completed research plus a ``VERIFIED_FOR_CONTENT`` evidence verdict are
-    required before content generation.
+    All checks live in research.evidence_verifier.validate_evidence_for_candidate()
+    so the content gate and the publishing gate share one implementation.
     """
     if not isinstance(post, dict):
         raise TypeError("Candidate must be a dictionary.")
 
-    if require_verification is None:
-        require_verification = requires_evidence_verification()
+    # Compatibility no-op: the strict gate is always enforced below.
+    del require_verification
 
-    reasons = list(_review_flags(post))
-    notes = []
-    ai_status = _ai_review_status(post)
-
-    if not str(post.get("text", "")).strip():
-        reasons.append("Candidate has no post text.")
-
-    if require_verification:
-        mode = "EVIDENCE_VERIFIED"
-        verified_verdict = post.get("evidence_verdict") == "VERIFIED_FOR_CONTENT"
-
-        # NEEDS_VERIFICATION may proceed only when independent evidence
-        # verification has cleared the content.
-        if ai_status == "NEEDS_VERIFICATION":
-            if not verified_verdict:
-                reasons.append(
-                    "AI trend review requires verification and evidence "
-                    "is not verified."
-                )
-        elif ai_status != "APPROVED_FOR_RESEARCH":
-            reasons.append("AI trend review is not approved.")
-
-        if post.get("research_status") not in {
-            "COMPLETED",
-            "COMPLETED_PENDING_VERIFICATION",
-        }:
-            reasons.append("Research is not completed.")
-
-        if post.get("evidence_verification_status") != "COMPLETED":
-            reasons.append("Evidence verification is incomplete.")
-
-        if not verified_verdict:
-            reasons.append("Evidence does not meet the verification requirement.")
-    else:
-        mode = "AI_REVIEW_ONLY"
-
-        if ai_status not in AI_APPROVED_STATUSES:
-            reasons.append("AI trend review is not approved.")
-        elif ai_status == "NEEDS_VERIFICATION":
-            notes.append(
-                "AI review flagged claims for verification. Generated content "
-                "must be human-reviewed before publishing."
-            )
-
-    approved = len(reasons) == 0
+    evidence = validate_evidence_for_candidate(post)
+    reasons = list(evidence["reasons"]) + list(_review_flags(post))
 
     return {
-        "approved": approved,
-        "status": "APPROVED" if approved else "BLOCKED",
-        "mode": mode,
+        "approved": not reasons,
+        "status": "APPROVED" if not reasons else "BLOCKED",
+        "mode": "EVIDENCE_VERIFIED",
         "reasons": reasons,
-        "notes": notes,
+        "notes": [],
     }
 
 
@@ -126,12 +90,10 @@ def inspect_candidates(require_verification=None):
     if not CANDIDATE_FILE.exists():
         raise FileNotFoundError(CANDIDATE_FILE)
 
-    posts = json.loads(
-        CANDIDATE_FILE.read_text(encoding="utf-8")
-    )
-
-    if not isinstance(posts, list):
-        raise ValueError("Candidate file must contain a JSON list.")
+    try:
+        posts, _digest = candidate_store.load_candidates_snapshot(CANDIDATE_FILE)
+    except candidate_store.CandidateStoreError:
+        raise
 
     approved_count = 0
     blocked_count = 0
@@ -175,8 +137,7 @@ if __name__ == "__main__":
         action="store_true",
         default=None,
         help=(
-            "Require completed research and VERIFIED_FOR_CONTENT evidence. "
-            "Default: AI review only."
+            "Deprecated no-op: evidence verification is always required."
         ),
     )
     args = parser.parse_args()

@@ -41,17 +41,23 @@ def run_stage(name, function):
     log(f"FINISHED: {name}")
 
 
-def main(strict_evidence=None):
-    """Run review, research, optional verification, and content generation.
+def main(strict_evidence=None, publish_enabled=None):
+    """Run the manual content pipeline without a publication stage.
 
-    Default policy: the AI trend review is the approval gate. Research is
-    best-effort grounding and evidence verification is skipped.
+    Evidence verification is MANDATORY: an explicit ``strict_evidence=False``
+    cannot skip it, and no environment variable can disable the gate.
 
-    Strict policy: run evidence verification and require a
-    ``VERIFIED_FOR_CONTENT`` verdict before content generation.
+    ``publish_enabled`` is retained only as a compatibility argument and is
+    ignored. Publication is intentionally unavailable from this manual
+    pipeline because it cannot enforce the production scheduler's policy,
+    quota, exact-export, reservation, and reconciliation gates. The canonical
+    publication path is ``production_orchestrator.run_cycle()`` under the
+    persistent supervisor.
     """
-    if strict_evidence is None:
-        strict_evidence = requires_evidence_verification()
+    # Compatibility arguments only. Evidence verification is mandatory, and
+    # this entry point never selects a publisher.
+    del strict_evidence, publish_enabled
+    strict_evidence = requires_evidence_verification()
 
     log("=" * 45)
     log("SOCIALAI ZERO PIPELINE STARTED")
@@ -75,11 +81,15 @@ def main(strict_evidence=None):
         ),
     ))
 
+    log(
+        "Publication: disabled in the manual content pipeline; use the "
+        "supervised production orchestrator."
+    )
+
     for name, function in stages:
         run_stage(name, function)
 
     log("PIPELINE FINISHED")
-    log("Publishing is disabled.")
     log("=" * 45)
 
 
@@ -88,8 +98,9 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(
         description=(
-            "Run the review, research and content-generation pipeline. "
-            "Nothing is published."
+            "Run review, mandatory evidence verification, and content "
+            "generation. This manual entry point never publishes; use the "
+            "supervised production orchestrator for the canonical MBS path."
         )
     )
     parser.add_argument(
@@ -97,8 +108,8 @@ if __name__ == "__main__":
         action="store_true",
         default=None,
         help=(
-            "Run evidence verification and require VERIFIED_FOR_CONTENT "
-            "before content generation. Default: AI review only."
+            "Deprecated no-op: evidence verification and a "
+            "VERIFIED_FOR_CONTENT verdict are always required."
         ),
     )
     args = parser.parse_args()

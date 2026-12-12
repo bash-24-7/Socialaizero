@@ -1,0 +1,83 @@
+{
+  "schema_version": 2,
+  "authorization": {
+    "routine_ai": true,
+    "evidence_verification": true,
+    "image_generation": true,
+    "publishing": true,
+    "scheduler": true,
+    "source": "USER_STANDING_AUTHORIZATION_2026-11-26"
+  },
+  "providers": {
+    "gemini_model": "gemini-3.5-flash-lite",
+    "image_provider": "cloudflare_workers_ai",
+    "image_model": "@cf/black-forest-labs/flux-1-schnell",
+    "paid_usage_allowed": false,
+    "alternative_providers_allowed": false
+  },
+  "limits": {
+    "http_attempts_per_request": 3,
+    "parse_retries": 0,
+    "logical_evidence_requests_per_resume": 1,
+    "image_generations_per_day": 4,
+    "posts_per_day": 3,
+    "stage_attempts": 2
+  },
+  "gates": {
+    "require_capture_verified": true,
+    "require_research_completed": true,
+    "require_source_binding": true,
+    "require_evidence_verified": true,
+    "require_approval": true,
+    "require_caption": true,
+    "require_exact_image_attachment": true,
+    "require_duplicate_prevention": true,
+    "fail_closed": true
+  },
+  "destinations": [
+    "Randomly Wired",
+    "wiredrandomly"
+  ],
+  "scheduler": {
+    "enabled": true,
+    "timezone": "Asia/Dhaka",
+    "fallback_times": [
+      "08:00",
+      "20:00"
+    ],
+    "target_posts": 3,
+    "skip_when_no_eligible_candidate": true,
+    "sessions": [
+      {
+        "session_id": "sg",
+        "label": "Asia-Pacific",
+        "timezone": "Asia/Singapore",
+        "local_time": "09:00"
+      },
+      {
+        "session_id": "lon",
+        "label": "Europe",
+        "timezone": "Europe/London",
+        "local_time": "09:00"
+      },
+      {
+        "session_id": "nyc",
+        "label": "Americas",
+        "timezone": "America/New_York",
+        "local_time": "09:00"
+      }
+    ]
+  },
+  "storage": {
+    "candidates": "output/trends/captured_posts.json",
+    "orchestrator_state": "output/analysis/production_orchestrator_state.json",
+    "scheduler_state": "output/analysis/automation_scheduler_state.json",
+    "publishing_records": "output/publishing/publishing_records.json"
+  },
+  "exception_handling": {
+    "provider_unavailable": "SKIP_STAGE",
+    "malformed_response": "FAIL_CANDIDATE_STAGE",
+    "gate_failure": "BLOCK_CANDIDATE",
+    "uncertain_publication": "REQUIRE_RECONCILIATION"
+  }
+}

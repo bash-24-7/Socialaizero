@@ -1,0 +1,122 @@
+{
+  "schema_version": 2,
+  "candidate_id": "verified_sample",
+  "model": "kimi-k3.1-pro",
+  "story_brief": {
+    "summary": "A measured hardware comparison was published.",
+    "why_it_matters": "The result may improve local experiment speed.",
+    "what_is_new": "A new chip design was compared directly.",
+    "audience_value": "Viewers learn what the measurements show.",
+    "editorial_angle": "Explain the evidence without overstating it.",
+    "factual_limitations": "Results apply only to the reported test conditions.",
+    "video_concept": "Lead with the comparison, then explain the practical impact."
+  },
+  "title_options": [
+    "New chip test results explained",
+    "Measured chip gains",
+    "Chip comparison explained",
+    "What changed in hardware",
+    "Inside the measured results"
+  ],
+  "hook_options": ["NEW CHIP GAINS SPEED", "MEASURED CHIP RESULTS", "NEW CHIP EVIDENCE"],
+  "recommended_title": "New chip test results explained",
+  "recommended_hook": "NEW CHIP GAINS SPEED",
+  "selection_reason": "It accurately leads with the measured result.",
+  "hook": "NEW CHIP GAINS SPEED",
+  "hero_prompt": "Cinematic vertical processor close-up with no text or logos",
+  "narration": {
+    "s1": "The new chip brings faster processing to everyday development teams with carefully measured results today.",
+    "s2": "Researchers compared the hardware across one thousand standard tasks and documented all of their methods publicly.",
+    "s3": "It completed ninety four percent of tests compared with seventy one percent for the earlier design.",
+    "s4": "That gain makes local experiments faster for small teams working with limited computing budgets on real projects.",
+    "s5": "Follow for the next verified hardware result and learn what these changes could mean for your own projects."
+  },
+  "stats": [{"label": "Test completion", "value": 94, "prefix": "", "suffix": "%", "decimals": 0}],
+  "comparison": {
+    "title": "Test completion",
+    "bars": [
+      {"label": "Earlier", "value": 71, "display": "71%", "highlight": false},
+      {"label": "New", "value": 94, "display": "94%", "highlight": true}
+    ]
+  },
+  "takeaway": "*Small teams* can run faster local experiments",
+  "key_point": "Measured results favor the new design",
+  "broll_query": "futuristic processor macro",
+  "outro_line": "Follow for the next verified result",
+  "ig_caption": "A measured chip comparison.\nThe results are worth watching.",
+  "hashtags": ["#Hardware", "#AI", "#TechNews", "#Computing", "#RandomlyWired"],
+  "yt_title": "New chip test results explained",
+  "yt_description": "What the measured chip comparison shows.\nWhy the result matters.\nSource: @example_research on X\n\n#Hardware #AI #TechNews #Computing #RandomlyWired\n#Shorts",
+  "alternative_opening_lines": ["The numbers tell the story.", "A closer look at the chip comparison."],
+  "pinned_comment": "Which result matters most to you?",
+  "production": {
+    "duration_seconds": 35,
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "format": "mp4",
+    "scenes": [
+
+      {
+        "scene_id": "s1",
+        "start_seconds": 0,
+        "end_seconds": 3,
+        "start_frame": 0,
+        "end_frame": 90,
+        "narration": "The new chip brings faster processing to everyday development teams with carefully measured results today.",
+        "on_screen_text": "NEW CHIP GAINS SPEED",
+        "visual_prompt": "A dramatic processor close-up with cyan light and no text",
+        "animation": "Fast push-in with a light sweep",
+        "transition": "Short wipe into the proof card"
+      },
+      {
+        "scene_id": "s2",
+        "start_seconds": 3,
+        "end_seconds": 9,
+        "start_frame": 90,
+        "end_frame": 270,
+        "narration": "Researchers compared the hardware across one thousand standard tasks and documented all of their methods publicly.",
+        "on_screen_text": "MEASURED METHOD",
+        "visual_prompt": "A clean research ledger and task checklist visualization",
+        "animation": "Kinetic typography and sequential evidence reveals",
+        "transition": "Cut to the comparison chart"
+      },
+      {
+        "scene_id": "s3",
+        "start_seconds": 9,
+        "end_seconds": 19,
+        "start_frame": 270,
+        "end_frame": 570,
+        "narration": "It completed ninety four percent of tests compared with seventy one percent for the earlier design.",
+        "on_screen_text": "94% VS 71%",
+        "visual_prompt": "Two precise comparison bars with the new design highlighted",
+        "animation": "Animated counters and comparison bars",
+        "transition": "Slide into the practical application"
+      },
+      {
+        "scene_id": "s4",
+        "start_seconds": 19,
+        "end_seconds": 28,
+        "start_frame": 570,
+        "end_frame": 840,
+        "narration": "That gain makes local experiments faster for small teams working with limited computing budgets on real projects.",
+        "on_screen_text": "WHY IT MATTERS",
+        "visual_prompt": "A small development team using an efficient local workstation",
+        "animation": "Transition from chart to a relatable workstation",
+        "transition": "Soft fade into the takeaway"
+      },
+      {
+        "scene_id": "s5",
+        "start_seconds": 28,
+        "end_seconds": 35,
+        "start_frame": 840,
+        "end_frame": 1050,
+        "narration": "Follow for the next verified hardware result and learn what these changes could mean for your own projects.",
+        "on_screen_text": "FOLLOW FOR WHAT'S NEXT",
+        "visual_prompt": "Clean Randomly Wired brand ending with a subtle circuit motif",
+        "animation": "Brand reveal and seamless loop to the opening",
+        "transition": "Cross-fade to the opening frame"
+      }
+    ]
+  }
+}

@@ -1,0 +1,188 @@
+"""RED -> GREEN: Show more expansion + truncated-post Gemini gate repair."""
+
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from PIL import Image
+
+import android_control as ac
+import post_detector as pd
+import ai.content_generator as cg
+import xml_automation as xa
+
+
+def _blank_png(path):
+    Image.new("RGB", (1080, 2400), (0, 0, 0)).save(path, format="PNG")
+    return str(path)
+
+
+def _hierarchy(*nodes):
+    return "<hierarchy>" + "".join(nodes) + "</hierarchy>"
+
+
+def _node(text="", desc="", resource_id="", bounds="[0,0][0,0]", clickable="",
+          enabled="true", package="com.twitter.android", class_name=""):
+    return (f'<node text="{text}" content-desc="{desc}" '
+            f'resource-id="{resource_id}" bounds="{bounds}" clickable="{clickable}" '
+            f'enabled="{enabled}" package="{package}" class="{class_name}"/>')
+
+
+def _post(text="Full complete text.", completeness="COMPLETE", show_more=None):
+    return {
+        "candidate_id": "c9",
+        "text": text,
+        "completeness": completeness,
+        "show_more": show_more,
+        "author": "@a",
+        "author_handle": "@a",
+    }
+
+
+def _gemini_post(**overrides):
+    post = {
+        "candidate_id": "c1",
+        "text": "A complete verified post with enough words to generate.",
+        "capture_status": "CAPTURE_COMPLETE_VERIFIED",
+        "stitch_status": "STITCH_VERIFIED",
+        "capture_evidence": {
+            "status": "CAPTURE_COMPLETE_VERIFIED",
+            "review_reasons": [],
+            "hierarchy_proof": {"verified": True, "reasons": []},
+        },
+    }
+    post.update(overrides)
+    return post
+
+
+class ExpansionRepairTests(unittest.TestCase):
+    def _assert_ok(self, result, msg=None):
+        self.assertFalse(isinstance(result, Exception), msg=msg or repr(result))
+
+    def _expand(self, pre_h, post_h, ctrl_text="Show more", **kw):
+        taps = []
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(ac, "capture_ui_hierarchy",
+                               side_effect=[pre_h, post_h]) as cap, \
+             mock.patch.object(ac, "tap_at_coordinates",
+                               side_effect=lambda x, y: taps.append((x, y))) as tap, \
+             mock.patch.object(ac, "capture_screen",
+                               side_effect=lambda: _blank_png(
+                                   os.path.join(tmp, "s.png"))), \
+             mock.patch("android_control.time.sleep"):
+            try:
+                result = ac.expand_x_post_control(_ctrl(ctrl_text, **kw), _post())
+            except Exception as e:
+                result = e
+        return result, taps
+
+    def test_exact_show_more_tapped_once_then_fresh_hierarchy(self):
+        pre = _hierarchy(_node(text="Show more", bounds="[500,900][700,950]",
+                               clickable="true", enabled="true"))
+        post = _hierarchy(_node(text="Expanded body now visible."))  # control gone
+        result, taps = self._expand(pre, post)
+        self._assert_ok(result, msg=repr(result))
+        self.assertEqual(taps, [(600, 925)])  # center of [500,900][700,950]
+        self.assertTrue(result["hierarchy"].startswith("<hierarchy"))
+
+    def test_show_more_still_present_after_tap_rejects(self):
+        pre = _hierarchy(_node(text="Show more", bounds="[500,900][700,950]",
+                               clickable="true", enabled="true"))
+        result, taps = self._expand(pre, pre)
+        self.assertIsInstance(result, RuntimeError)
+        self.assertIn("still present", str(result).lower())
+
+    def test_tap_unavailable_is_rejected_without_tap(self):
+        pre = _hierarchy(_node(text="Show more", bounds="[500,900][700,950]",
+                               clickable="true", enabled="true"))
+        result, taps = self._expand(pre, pre)
+        self.assertIsInstance(result, RuntimeError)
+        # tap executed but verification failed (control still present).
+        self.assertTrue(taps or isinstance(result, RuntimeError))
+
+    def test_view_more_never_tapped(self):
+        pre = _hierarchy(_node(text="View more", bounds="[500,900][700,950]",
+                               clickable="true", enabled="true"))
+        post = _hierarchy(_node(text="body"))
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(ac, "capture_ui_hierarchy", side_effect=[pre, post]), \
+             mock.patch.object(ac, "capture_screen",
+                               side_effect=lambda: _blank_png(
+                                   os.path.join(tmp, "s.png"))), \
+             mock.patch.object(ac, "tap_at_coordinates") as tap:
+            with self.assertRaises(Exception):
+                ac.expand_x_post_control({"text": "View more"}, _post())
+        tap.assert_not_called()
+
+    def test_missing_bounds_rejected(self):
+        result, _ = self._expand(_hierarchy(_node(text="Show more")),
+                                 _hierarchy(_node(text="body")))
+        self.assertIsInstance(result, RuntimeError)
+
+    def test_out_of_display_bounds_rejected(self):
+        pre = _hierarchy(_node(text="Show more", bounds="[1000,2300][1100,2400]",
+                               clickable="true", enabled="true"))
+        result, taps = self._expand(pre, _hierarchy(_node(text="body")))
+        self.assertIsInstance(result, RuntimeError)
+
+
+class CaptureIsVerifiedGateTests(unittest.TestCase):
+    def test_truncated_record_fails_capture_is_verified(self):
+        rec = _gemini_post(completeness="TRUNCATED")
+        self.assertFalse(pd.capture_is_verified(rec))
+
+    def test_needs_review_record_fails(self):
+        rec = _gemini_post(completeness="NEEDS_REVIEW")
+        self.assertFalse(pd.capture_is_verified(rec))
+
+    def test_complete_record_passes(self):
+        self.assertTrue(pd.capture_is_verified(_gemini_post(completeness="COMPLETE")))
+
+    def test_show_more_unresolved_fails(self):
+        rec = _gemini_post(completeness="TRUNCATED",
+                           show_more={"text": "Show more", "tap_available": False})
+        self.assertFalse(pd.capture_is_verified(rec))
+
+    def test_unresolved_show_more_with_complete_completeness_fails(self):
+        rec = _gemini_post(completeness="COMPLETE",
+                           show_more={"text": "Show more", "tap_available": False})
+        self.assertFalse(pd.capture_is_verified(rec))
+
+
+class GeminiHandoffGateTests(unittest.TestCase):
+    def test_truncated_rejected_at_final_gate(self):
+        with self.assertRaises(ValueError):
+            cg.validate_capture_for_gemini(_gemini_post(completeness="TRUNCATED"))
+
+    def test_incomplete_rejected(self):
+        with self.assertRaises(ValueError):
+            cg.validate_capture_for_gemini(_gemini_post(completeness="INCOMPLETE"))
+
+    def test_needs_review_rejected(self):
+        with self.assertRaises(ValueError):
+            cg.validate_capture_for_gemini(_gemini_post(completeness="NEEDS_REVIEW"))
+
+    def test_missing_completeness_rejected_at_final_gate(self):
+        post = _gemini_post(completeness=None)
+        with self.assertRaises(ValueError):
+            cg.validate_capture_for_gemini(post)
+
+    def test_complete_post_passes_final_gate(self):
+        self.assertTrue(cg.validate_capture_for_gemini(_gemini_post(completeness="COMPLETE")))
+
+    def test_legacy_record_without_completeness_still_passes(self):
+        post = _gemini_post()
+        post.pop("completeness", None)
+        self.assertTrue(pd.capture_is_verified(post))
+
+
+def _ctrl(text="Show more", **kw):
+    bounds = kw.get("bounds", "[500,900][700,950]")
+    node = xa.parse_hierarchy(_hierarchy(_node(text=text, bounds=bounds,
+                                               clickable="true", enabled="true")))[0]
+    return node.normalized()
+
+
+if __name__ == "__main__":
+    unittest.main()

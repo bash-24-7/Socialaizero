@@ -1,9 +1,9 @@
 # Declared dependencies for SocialAI Zero.
 # Android/Termux compatible (pure Python / prebuilt wheels).
 # Install only if missing:  pip install -r requirements.txt
-requests
-python-dotenv
-Pillow
+requests==2.34.2
+python-dotenv==1.2.4
+Pillow==13.0.0
 
 # System-level prerequisites (NOT pip packages):
 #   - tesseract (with eng language data)  -> OCR

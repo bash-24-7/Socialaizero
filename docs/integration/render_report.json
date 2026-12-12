@@ -1,0 +1,21 @@
+{
+  "status": "OK",
+  "fps_used": 30,
+  "seconds_taken": 492,
+  "fallbacks_used": [
+    "whoosh.mp3 synthesised",
+    "pop.mp3 synthesised",
+    "bg_music.mp3 synthesised placeholder (add real music to public/)",
+    "B-roll skipped (PEXELS_API_KEY not set) -> animated grid",
+    "job hero missing -> animated gradient; Cloudflare was not called"
+  ],
+  "tts_engine": "edge",
+  "scene_durations": {
+    "s1": 5.604,
+    "s2": 6.108,
+    "s3": 10.0,
+    "s4": 9.0,
+    "s5": 7.0
+  },
+  "exit_code": 0
+}

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import x_session
+from android_control import ShizukuTimeoutError
 
 
 class XSessionPersistenceTests(unittest.TestCase):
@@ -78,12 +79,12 @@ class XSessionApprovalTests(unittest.TestCase):
 
         return result
 
-    def test_research_failure_does_not_block_default_approval(self):
+    def test_research_failure_blocks_approval_even_with_explicit_false(self):
         result = self._run_with_research_failure(strict_evidence=False)
 
         self.assertEqual(result[0]["research_status"], "RESEARCH_ERROR")
-        self.assertEqual(result[0]["content_approval_status"], "APPROVED")
-        self.assertEqual(result[0]["content_approval_mode"], "AI_REVIEW_ONLY")
+        self.assertEqual(result[0]["content_approval_status"], "BLOCKED")
+        self.assertEqual(result[0]["content_approval_mode"], "EVIDENCE_VERIFIED")
 
     def test_research_failure_blocks_strict_approval(self):
         result = self._run_with_research_failure(strict_evidence=True)
@@ -292,6 +293,56 @@ class XSessionContinuationTests(unittest.TestCase):
 
         scroll.assert_called_once()
         self.assertEqual(result, [])
+
+    def test_scroll_rish_timeout_stops_session(self):
+        # A genuine Shizuku timeout stops the session cleanly instead of
+        # crashing it (regression: dead TimeoutExpired handler).
+        with mock.patch.object(
+            x_session, "launch_x_and_capture", return_value=Path("screen.png")
+        ), mock.patch.object(
+            x_session,
+            "analyze",
+            return_value={"qualified": [], "expansion_candidates": []},
+        ), mock.patch.object(
+            x_session,
+            "scroll_x_and_capture",
+            side_effect=ShizukuTimeoutError(
+                "Shizuku command timed out after 30s: input swipe"
+            ),
+        ) as scroll, mock.patch.object(
+            x_session.time, "monotonic", side_effect=[0.0, 1.0, 2.0]
+        ):
+            result = x_session.run_x_session(
+                max_duration_seconds=100,
+                save_candidates=False,
+                strict_evidence=False,
+                until_found=True,
+            )
+
+        scroll.assert_called_once()
+        self.assertEqual(result, [])
+
+    def test_unrelated_runtime_error_is_not_masked_as_timeout(self):
+        # A Shizuku or command failure must not be reported as an empty
+        # successful session.
+        with mock.patch.object(
+            x_session, "launch_x_and_capture", return_value=Path("screen.png")
+        ), mock.patch.object(
+            x_session,
+            "analyze",
+            return_value={"qualified": [], "expansion_candidates": []},
+        ), mock.patch.object(
+            x_session,
+            "scroll_x_and_capture",
+            side_effect=RuntimeError("Shizuku is unavailable"),
+        ):
+            with self.assertRaises(RuntimeError):
+                x_session.run_x_session(
+                    max_duration_seconds=100,
+                    save_candidates=False,
+                    strict_evidence=False,
+                    until_found=True,
+                )
 
     def test_safety_screen_cap_stops_until_found(self):
         with mock.patch.object(

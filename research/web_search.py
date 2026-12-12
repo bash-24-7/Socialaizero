@@ -1,9 +1,12 @@
 
 import re
 import json
-import requests
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urlparse, parse_qs, unquote
+
+from research import safe_fetch
 
 HEADERS = {
     "User-Agent": (
@@ -11,6 +14,11 @@ HEADERS = {
         "AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
     )
 }
+
+HTML_CONTENT_TYPES = frozenset({
+    "text/html",
+    "application/xhtml+xml",
+})
 
 STOP_WORDS = {
     "the", "and", "for", "with", "from", "that", "this",
@@ -160,51 +168,260 @@ def clean_url(url):
     return url
 
 
-def search_web(query, limit=5, after_date=None):
+def _get_with_retries(url, **kwargs):
+    """Fetch through the shared hardened helper with bounded retries."""
+    return safe_fetch.safe_get(url, **kwargs)
+
+
+def _parse_date(value):
+    """Best-effort ISO/RFC-2822 date parsing; returns a date or None."""
+    if not value or not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(
+            value.replace("Z", "+00:00")
+        ).date()
+    except ValueError:
+        pass
+    try:
+        return parsedate_to_datetime(value).date()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _result_published_date(url, session=None, max_attempts=3):
+    """Fetch the page date for one search result URL (best-effort)."""
+    try:
+        response = _get_with_retries(
+            url,
+            headers=HEADERS,
+            timeout=25,
+            session=session,
+            max_attempts=max_attempts,
+            allowed_content_types=HTML_CONTENT_TYPES,
+        )
+        response.raise_for_status()
+        html = response.text
+    except Exception:
+        return None
+    jsonld = extract_jsonld_dates(html)
+    for candidate in (jsonld["date_published"],):
+        parsed = _parse_date(candidate)
+        if parsed:
+            return parsed
+    return None
+
+
+def _search_bing_rss(query, limit, session=None, max_attempts=3):
+    """Bing RSS search fallback.
+
+    The HTML SERP is JS-rendered for this client (no static results), but
+    the RSS format serves items when queried with US locale parameters
+    and a desktop UA; geo locales return an empty channel.
+    """
+    from fresh_source_registry import FEED_CONTENT_TYPES, parse_feed
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+        )
+    }
+    response = _get_with_retries(
+        "https://www.bing.com/search",
+        params={"q": query, "format": "rss", "cc": "US", "setlang": "en-US"},
+        headers=headers,
+        timeout=30,
+        session=session,
+        max_attempts=max_attempts,
+        allowed_content_types=FEED_CONTENT_TYPES,
+    )
+    response.raise_for_status()
+
+    results = []
+    seen = set()
+    for item in parse_feed(response.text or ""):
+        url = str(item.get("url") or "")
+        if not url.startswith(("http://", "https://")) or url in seen:
+            continue
+        if "bing.com" in urlparse(url).netloc.lower():
+            continue
+        seen.add(url)
+        results.append({
+            "title": str(item.get("title") or ""),
+            "url": url,
+            "snippet": str(item.get("summary") or "").strip(),
+            "_published": item.get("published"),
+        })
+        if len(results) >= limit:
+            break
+    return results
+
+
+def _search_feed_fallback(query, limit, session=None, max_attempts=3):
+    """Keyword search over recent registry RSS/Atom feed items.
+
+    Publisher feeds are the most precise fallback for niche queries: item
+    titles/summaries are scored by query-word overlap and the best matches
+    are returned in the usual search-result shape for ``read_page``.
+    """
+    from fresh_source_registry import fetch_feed
+    from fresh_source_registry import sources as registry_sources
+
+    query_words = words(query)
+    if not query_words:
+        return []
+    needed = 2 if len(query_words) > 1 else 1
+    scored = []
+    seen = set()
+    for source in registry_sources():
+        try:
+            items, _health = fetch_feed(source, session=session, max_attempts=1)
+        except Exception:
+            continue
+        for item in items or []:
+            url = str(item.get("url") or "")
+            if not url.startswith(("http://", "https://")) or url in seen:
+                continue
+            text = " ".join([
+                str(item.get("title") or ""),
+                str(item.get("summary") or ""),
+            ])
+            overlap = len(query_words & words(text))
+            if overlap < needed:
+                continue
+            seen.add(url)
+            published = _parse_date(item.get("published"))
+            scored.append((overlap, published.toordinal() if published else 0, {
+                "title": str(item.get("title") or ""),
+                "url": url,
+                "snippet": str(item.get("summary") or "").strip(),
+                "_published": item.get("published"),
+            }))
+    scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    return [result for _overlap, _ordinal, result in scored[:limit]]
+
+
+def _apply_after_date(results, after_date, session=None, max_attempts=3):
+    """Drop undated/older-than-window results (fail closed)."""
+    window = _parse_date(after_date)
+    if window is None:
+        return results
+    kept = []
+    for result in results:
+        published = _parse_date(result.get("_published")) or _result_published_date(
+            result["url"], session=session, max_attempts=max_attempts
+        )
+        if published is not None and published >= window:
+            kept.append(result)
+    return kept
+
+
+def search_web(query, limit=5, after_date=None, *, session=None, max_attempts=3):
     print(f"\nSearching: {query}", flush=True)
 
     search_query = query
     if after_date:
+        # DuckDuckGo does not interpret the "after:" operator, so the date
+        # window is enforced client-side: results whose published date is
+        # undated or older than the window are dropped (fail closed).
         search_query = f"{query} after:{after_date}"
 
-    response = requests.get(
-        "https://html.duckduckgo.com/html/",
-        params={"q": search_query},
-        headers=HEADERS,
-        timeout=30
-    )
-    response.raise_for_status()
-
-    parser = SearchParser()
-    parser.feed(response.text)
-
     results = []
-    seen = set()
+    primary_error = None
+    try:
+        response = _get_with_retries(
+            "https://html.duckduckgo.com/html/",
+            params={"q": search_query},
+            headers=HEADERS,
+            timeout=30,
+            session=session,
+            max_attempts=max_attempts,
+            allowed_content_types=HTML_CONTENT_TYPES,
+        )
+        response.raise_for_status()
 
-    for item in parser.results:
-        url = clean_url(item["url"])
+        text = response.text or ""
+        lowered = text.lower()
+        if (
+            response.status_code == 202
+            or "bots use duckduckgo" in lowered
+            or "anomaly-modal" in lowered
+        ):
+            # DuckDuckGo serves an HTTP 202 bot-challenge page (no results)
+            # once this egress is rate-limited.
+            raise RuntimeError("DuckDuckGo bot challenge: rate limit HTTP 202")
 
-        if not url.startswith(("http://", "https://")):
-            continue
+        parser = SearchParser()
+        parser.feed(text)
 
-        if url in seen:
-            continue
+        seen = set()
+        for item in parser.results:
+            url = clean_url(item["url"])
 
-        domain = urlparse(url).netloc.lower()
+            if not url.startswith(("http://", "https://")):
+                continue
 
-        if "duckduckgo.com" in domain:
-            continue
+            if url in seen:
+                continue
 
-        seen.add(url)
+            domain = urlparse(url).netloc.lower()
 
-        results.append({
-            "title": item["title"],
-            "url": url,
-            "snippet": item["snippet"].strip()
-        })
+            if "duckduckgo.com" in domain:
+                continue
 
-        if len(results) >= limit:
-            break
+            seen.add(url)
+
+            results.append({
+                "title": item["title"],
+                "url": url,
+                "snippet": item["snippet"].strip()
+            })
+
+            if len(results) >= limit:
+                break
+    except Exception as error:
+        primary_error = error
+
+    if primary_error is not None and not results:
+        # Fallback chain (only on primary failure, never on a legitimately
+        # empty result set): publisher RSS items (precise keyword scoring)
+        # merged with Bing RSS breadth (web-index coverage feeds lack),
+        # deduped by URL, feeds first. If both yield nothing, surface the
+        # primary error so callers keep fail-closed rate-limit handling.
+        merged = []
+        seen_urls = set()
+        for fallback in (
+            lambda: _search_feed_fallback(
+                query, limit, session=session, max_attempts=max_attempts
+            ),
+            lambda: _search_bing_rss(
+                query, limit, session=session, max_attempts=max_attempts
+            ),
+        ):
+            try:
+                found = fallback() or []
+            except Exception:
+                found = []
+            for result in found:
+                if result["url"] in seen_urls:
+                    continue
+                seen_urls.add(result["url"])
+                merged.append(result)
+        results = merged[: limit * 2] if merged else []
+        if not results:
+            raise primary_error
+
+    if after_date:
+        results = _apply_after_date(
+            results, after_date, session=session, max_attempts=max_attempts
+        )
+
+    for result in results:
+        result.pop("_published", None)
 
     print(f"Found {len(results)} search results.", flush=True)
     return results
@@ -334,12 +551,15 @@ def extract_page_dates(html, metadata):
         ),
     }
 
-def read_page(url, topic=None):
+def read_page(url, topic=None, *, session=None, max_attempts=3):
     try:
-        response = requests.get(
+        response = _get_with_retries(
             url,
             headers=HEADERS,
-            timeout=25
+            timeout=25,
+            session=session,
+            max_attempts=max_attempts,
+            allowed_content_types=HTML_CONTENT_TYPES,
         )
         response.raise_for_status()
 
@@ -369,7 +589,7 @@ def read_page(url, topic=None):
             topic,
             title + " " + text[:6000]
         ):
-            print("Skipped unrelated page:", response.url)
+            print("Skipped unrelated page.")
             return None
 
         return {
@@ -381,7 +601,9 @@ def read_page(url, topic=None):
         }
 
     except Exception as error:
-        print(f"Could not read {url}: {error}")
+        # Do not echo attacker-controlled URLs, query strings, or exception
+        # text that may contain credentials or internal destinations.
+        print(f"Could not read page: {type(error).__name__}")
         return None
 
 
