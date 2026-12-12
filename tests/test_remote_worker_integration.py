@@ -82,11 +82,16 @@ class RemoteWorkerIntegrationTests(unittest.TestCase):
             return [{"text": word, "start": index, "end": index + 0.5}
                     for index, word in enumerate(text.split())]
 
+        reviewer = reviewer or mock.Mock(review=mock.Mock(side_effect=approved))
+        for _cost_mock, _calls in ((director, 2), (reviewer, 1)):
+            if isinstance(_cost_mock, mock.Mock):
+                _cost_mock.calls = _calls
+                _cost_mock.total_tokens = 0
         worker = RemoteProductionWorker(
             repository, director,
             lambda work, candidate: AssetCollector(work, candidate, environ={}),
             lambda work: AudioProducer(work, runner=runner, synth_fn=synth),
-            engine or FakeEngine(), reviewer or mock.Mock(review=mock.Mock(side_effect=approved)),
+            engine or FakeEngine(), reviewer,
             root / "work", root / "packages", "signing-secret",
             cost_guard=CostGuard(), qa_fn=pass_qa, heartbeat_seconds=0,
         )

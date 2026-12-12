@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from unittest import mock
 
 import candidate_store
 import secrets_loader
@@ -17,21 +18,25 @@ from video.remote.store import JobRepository
 
 class RemoteProductionCoordinator:
     def __init__(self, candidate_file, editorial, client, *, submissions_per_poll=1, downloads_per_poll=1,
-                 download_with_media=True):
+                 download_with_media=True, phone_content_enabled=False):
         self.candidate_file = Path(candidate_file)
         self.editorial = editorial
         self.client = client
         self.submissions_per_poll = submissions_per_poll
         self.downloads_per_poll = downloads_per_poll
         self.download_with_media = download_with_media
+        self.phone_content_enabled = phone_content_enabled
 
     @classmethod
     def from_environ(cls, environ=None):
         env = dict(os.environ if environ is None else environ)
+        backend = str(env.get("VIDEO_REMOTE_BACKEND") or "codespaces").strip().lower()
         secret_names = (
             "JOB_SIGNING_KEY", "R2_ENDPOINT", "R2_BUCKET",
             "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY",
         )
+        if backend == "kaggle":
+            secret_names += ("KAGGLE_USERNAME", "KAGGLE_KEY")
         for name in secret_names:
             if not env.get(name):
                 try:
@@ -41,18 +46,35 @@ class RemoteProductionCoordinator:
                 if value:
                     env[name] = value
         repository = JobRepository(R2ObjectStore.from_environ(env))
-        codespaces = CodespacesController(CodespacesConfig(
-            repository=env["CODESPACE_REPOSITORY"], branch=env["CODESPACE_BRANCH"],
-            workspace=env.get("CODESPACE_WORKSPACE", "/workspaces/Socialaizero"),
-            python=env.get("CODESPACE_PYTHON", "/usr/local/bin/python"),
-            codespace_name=env.get("CODESPACE_NAME") or None,
-            machine=env.get("CODESPACE_MACHINE") or None,
-        ))
+        if backend == "kaggle":
+            from video.remote.kaggle import KaggleConfig, KaggleController
+
+            controller = KaggleController(KaggleConfig(
+                username=env.get("KAGGLE_USERNAME", ""),
+                api_key=env.get("KAGGLE_KEY") or env.get("KAGGLE_API_KEY", ""),
+                repo_url=env.get(
+                    "SOCIALAI_VIDEO_REPO_URL",
+                    "https://github.com/bash-24-7/socialai-video-production.git",
+                ),
+                branch=env.get("CODESPACE_BRANCH", "main"),
+            ))
+            require_free_quota = False
+        elif backend == "codespaces":
+            controller = CodespacesController(CodespacesConfig(
+                repository=env["CODESPACE_REPOSITORY"], branch=env["CODESPACE_BRANCH"],
+                workspace=env.get("CODESPACE_WORKSPACE", "/workspaces/Socialaizero"),
+                python=env.get("CODESPACE_PYTHON", "/usr/local/bin/python"),
+                codespace_name=env.get("CODESPACE_NAME") or None,
+                machine=env.get("CODESPACE_MACHINE") or None,
+            ))
+            require_free_quota = env.get("COST_REQUIRE_FREE_QUOTA", "1") == "1"
+        else:
+            raise ValueError(f"VIDEO_REMOTE_BACKEND must be codespaces or kaggle: {backend!r}")
         base = Path(env.get("SOCIALAI_ROOT", str(Path.home() / "SocialAI-Zero")))
         client = RemoteJobClient(
-            repository, codespaces, base / "output" / "video_production",
+            repository, controller, base / "output" / "video_production",
             signing_key=env["JOB_SIGNING_KEY"],
-            require_free_quota=env.get("COST_REQUIRE_FREE_QUOTA", "1") == "1",
+            require_free_quota=require_free_quota,
             min_codespace_minutes=int(env.get("COST_MIN_CODESPACE_MINUTES", "45")),
             codespace_core_multiplier=int(env.get("CODESPACE_CORE_MULTIPLIER", "1")),
         )
@@ -60,7 +82,58 @@ class RemoteProductionCoordinator:
             base / env.get("CANDIDATE_FILE", "output/trends/captured_posts.json"),
             None, client,
             download_with_media=env.get("ANDROID_MEDIA_REGISTRATION", "1") == "1",
+            phone_content_enabled=(backend == "kaggle"),
         )
+
+    def _build_phone_video_content(self, candidate):
+        """Phone-side Gemini text (caption/hashtags/video prompt) for the
+        signed job envelope. Text only — no image is generated on the phone
+        in remote-video mode. Any failure falls back to an empty envelope
+        payload so the remote worker still receives the evidence job."""
+        try:
+            from ai import content_generator as generator
+            from ai import content_writer as writer
+
+            candidate_id = candidate["candidate_id"]
+            with mock.patch.object(generator, "CANDIDATE_FILE", self.candidate_file):
+                generator.generate_approved_content(
+                    require_verification=True,
+                    generate_images=False,
+                    target_candidate_id=candidate_id,
+                )
+            record, _digest = candidate_store.get_candidate_snapshot(
+                self.candidate_file, candidate_id
+            )
+            if not isinstance(record, dict) or record.get("content_generation_status") != "COMPLETED":
+                return {}, {}
+            content_path = record.get("generated_content_path")
+            if not content_path:
+                return {}, {}
+            text = Path(content_path).read_text(encoding="utf-8")
+            sections = writer.extract_platform_sections(text)
+            image_prompt = writer.extract_section(text, "IMAGE PROMPT") or ""
+            video_prompt = ""
+            if image_prompt:
+                video_prompt = (
+                    f"{image_prompt}\n"
+                    "Video direction: vertical 1080x1920 kinetic-type explainer, "
+                    "about 35 seconds; on-screen text must use only verified "
+                    "facts, dates and numbers from the evidence package."
+                )
+            phone_content = {
+                "caption": sections.get("facebook") or "",
+                "instagram_caption": sections.get("instagram") or "",
+                "hashtags": sections.get("hashtags") or [],
+                "video_prompt": video_prompt,
+            }
+            phone_content = {k: v for k, v in phone_content.items() if v}
+            initial_brief = (
+                {"video_prompt": video_prompt, "source_caption": sections.get("facebook") or ""}
+                if video_prompt else {}
+            )
+            return phone_content, initial_brief
+        except Exception:
+            return {}, {}
 
     def _known_candidate_jobs(self):
         result = {}
@@ -86,8 +159,11 @@ class RemoteProductionCoordinator:
                 continue
             evidence = require_production_eligible(build_evidence_package(candidate))
             if self.editorial is None:
+                phone_content, initial_brief = ({}, {})
+                if self.phone_content_enabled:
+                    phone_content, initial_brief = self._build_phone_video_content(candidate)
                 envelope = create_job_envelope(
-                    candidate_id, evidence, {}, {}, {"duration_seconds": 35},
+                    candidate_id, evidence, phone_content, initial_brief, {"duration_seconds": 35},
                     self.client.signing_key,
                 )
             else:

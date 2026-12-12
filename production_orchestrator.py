@@ -51,10 +51,15 @@ REMOTE_CODESPACES_STAGES = frozenset(
 
 
 def _remote_codespaces_stage(env, stage):
+    backend = (
+        str(env.get("VIDEO_REMOTE_BACKEND") or env.get("CODESPACE_VIDEO_BACKEND", "opencode"))
+        .strip().lower()
+        if isinstance(env, dict) else ""
+    )
     return (
         isinstance(env, dict)
         and env.get("REMOTE_VIDEO_ENABLED") == "1"
-        and env.get("CODESPACE_VIDEO_BACKEND", "opencode") == "opencode"
+        and backend in ("opencode", "kaggle")
         and stage in REMOTE_CODESPACES_STAGES
     )
 
