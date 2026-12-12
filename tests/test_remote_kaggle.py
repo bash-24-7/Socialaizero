@@ -177,6 +177,7 @@ class KaggleControllerTests(unittest.TestCase):
             "https://integrate.api.nvidia.com/v1",
             "sync_repositories.py",
             "pocket-tts",
+            "PEXELS_API_KEY",
             "SOCIALAI_TOOLS_DIR",
         ):
             self.assertIn(needle, script)

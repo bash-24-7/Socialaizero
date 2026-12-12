@@ -44,6 +44,7 @@ Phone (Gemini analysis + captions + VIDEO PROMPT DETAILS)
    | `KIMI_BASE_URL`, `KIMI_MODEL` | Optional overrides |
    | `OPENCODE_MODEL` | Optional OpenCode model override (default `nvidia/moonshotai/kimi-k3.1-pro` with NVIDIA key, else `moonshot/kimi-k3.1-pro`) |
    | `GH_TOKEN` | Optional now: the kernel clones public `bash-24-7/Socialaizero` (no token needed). If kept, scope it to Socialaizero Contents read-only |
+   | `PEXELS_API_KEY` | Free royalty-free stock video (pexels.com/api signup, no card). Enables relevant portrait B-roll downloads in prepare/asset collection; without it renders fall back to animated grid. Same key also goes in phone secrets for local renders |
    | `JOB_SIGNING_KEY`, `R2_*` | Signed job envelope + artifact upload (must match phone secrets). `R2_*` is any S3-compatible store: Cloudflare R2 (free tier needs a payment method on file to activate), or free no-card Supabase Storage (`R2_ENDPOINT=https://<ref>.storage.supabase.co/storage/v1/s3`, `R2_REGION=<project-region>`; free limits 1 GB storage, 50 MB max file, project pauses after 1 week idle) |
 
 ## What the kernel installs per job (fail-soft)
