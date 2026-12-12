@@ -140,7 +140,13 @@ def _load_secrets():
                 os.environ.setdefault(name, value)
     except Exception:
         pass
-    for _path in sorted(glob.glob("/kaggle/input/*/secrets.env")):
+    _candidates = sorted(glob.glob("/kaggle/input/**/secrets.env", recursive=True))
+    if not _candidates:
+        for _dirpath, _dirnames, _filenames in os.walk("/kaggle/input"):
+            if "secrets.env" in _filenames:
+                _candidates.append(os.path.join(_dirpath, "secrets.env"))
+    print("secrets.env candidates:", _candidates, flush=True)
+    for _path in _candidates:
         try:
             _lines = open(_path, encoding="utf-8", errors="ignore").read().splitlines()
         except OSError:
@@ -153,6 +159,11 @@ def _load_secrets():
             _key = _key.strip()
             if _key in _SECRET_NAMES and _key not in os.environ:
                 os.environ[_key] = _value.strip().strip(chr(34)).strip(chr(39))
+    print(
+        "secrets loaded (names only):",
+        sorted(_name for _name in _SECRET_NAMES if os.environ.get(_name)),
+        flush=True,
+    )
 
 
 def _ensure_node():
