@@ -104,8 +104,8 @@ CHROME_RESTORATION_SETTLE_SECONDS = _env_float(
 DEFAULT_TOPICS = [
     {
         "topic": "AI & Machine Learning",
-        "primary_query": "new AI model released",
-        "alternatives": ["AI model benchmark", "LLM release"],
+        "primary_query": "OpenAI new model",
+        "alternatives": ["Anthropic new model", "Google new model"],
     },
     {
         "topic": "Technology News",
@@ -176,12 +176,39 @@ def topic_terms(topic_name, extra_terms=None):
     return sorted(terms)
 
 
+# Specific AI model names map to their provider: searches target the
+# provider's recent launches ("OpenAI new model"), never a named model
+# ("GPT-5 released" / "Gemini 2.5 Pro released" in stored/discovered
+# queries). Generic wording ("AI model benchmark") is not a model name
+# and passes through unchanged.
+_MODEL_PROVIDER_PATTERNS = (
+    (re.compile(r"\bgemini\b|\bgemma\b", re.IGNORECASE), "Google"),
+    (re.compile(r"\bgpt\b|\bchatgpt\b", re.IGNORECASE), "OpenAI"),
+    (re.compile(r"\bclaude\b", re.IGNORECASE), "Anthropic"),
+    (re.compile(r"\bllama\b", re.IGNORECASE), "Meta"),
+    (re.compile(r"\bqwen\b", re.IGNORECASE), "Alibaba"),
+    (re.compile(r"\bgrok\b", re.IGNORECASE), "xAI"),
+    (re.compile(r"\bdeepseek\b", re.IGNORECASE), "DeepSeek"),
+    (re.compile(r"\bmistral\b|\bmixtral\b", re.IGNORECASE), "Mistral"),
+    (re.compile(r"\bphi\s*\d|\bcopilot\b", re.IGNORECASE), "Microsoft"),
+)
+
+
+def provider_query_for_model(query):
+    """Map a model-named query to ``"<Provider> new model"`` or None."""
+    for pattern, provider in _MODEL_PROVIDER_PATTERNS:
+        if pattern.search(query or ""):
+            return f"{provider} new model"
+    return None
+
+
 def build_queries(topic_config, max_queries=None):
     """Primary query first, then bounded meaning-preserving alternatives.
 
     Queries are capped to ``MAX_QUERY_WORDS`` significant words so each
     X search stays short and relevant instead of forwarding long topic
-    or headline phrases.
+    or headline phrases. Model-named queries (from stored/discovered
+    topics) are rewritten to short provider launch queries.
     """
     if max_queries is None:
         max_queries = MAX_QUERIES_PER_TOPIC
@@ -192,9 +219,13 @@ def build_queries(topic_config, max_queries=None):
         if not isinstance(query, str):
             continue
         cleaned = " ".join(query.split())
-        words = cleaned.split()
-        if len(words) > MAX_QUERY_WORDS:
-            cleaned = " ".join(words[:MAX_QUERY_WORDS]).strip(" ,")
+        mapped = provider_query_for_model(cleaned)
+        if mapped:
+            cleaned = mapped
+        else:
+            words = cleaned.split()
+            if len(words) > MAX_QUERY_WORDS:
+                cleaned = " ".join(words[:MAX_QUERY_WORDS]).strip(" ,")
         if cleaned and cleaned.lower() not in {q.lower() for q in queries}:
             queries.append(cleaned)
         if len(queries) >= max_queries:
@@ -204,7 +235,9 @@ def build_queries(topic_config, max_queries=None):
 
 _NO_RESULTS_PHRASES = (
     "no results found",
+    "no results for",
     "try a different search",
+    "try searching for something else",
     "try different keywords",
     "nothing found",
 )

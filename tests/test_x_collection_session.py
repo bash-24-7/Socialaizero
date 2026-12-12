@@ -865,6 +865,33 @@ class QueryBuilderTests(unittest.TestCase):
         queries = xc.build_queries(config, max_queries=2)
         self.assertEqual(queries, ["ai model", "llm release"])
 
+    def test_model_queries_map_to_provider_launch_queries(self):
+        config = {
+            "primary_query": "Gemini 2.5 Pro released",
+            "alternatives": ["Claude new version out", "GPT-5 is here"],
+        }
+        self.assertEqual(
+            xc.build_queries(config),
+            ["Google new model", "Anthropic new model", "OpenAI new model"],
+        )
+
+    def test_provider_mapping_dedupes_against_explicit_provider_query(self):
+        config = {
+            "primary_query": "GPT-5 released",
+            "alternatives": ["OpenAI new model"],
+        }
+        self.assertEqual(xc.build_queries(config), ["OpenAI new model"])
+
+    def test_generic_queries_pass_through_unchanged(self):
+        config = {
+            "primary_query": "OpenAI new model",
+            "alternatives": ["AI model benchmark"],
+        }
+        self.assertEqual(
+            xc.build_queries(config),
+            ["OpenAI new model", "AI model benchmark"],
+        )
+
     def test_queries_shortened_to_few_significant_words(self):
         config = {
             "primary_query": "one two three four five six seven eight",
