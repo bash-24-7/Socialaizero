@@ -588,12 +588,20 @@ def _result_matches_short_topic(short_topic, result):
     distinctive = {
         word.lower()
         for word in words
-        if (word[:1].isupper() and len(word) > 2)
-        or any(char.isdigit() for char in word)
+        if word[:1].isupper() and len(word) > 2
     }
+    # Version-like numeric tokens (2.76.0) are distinctive; bare digits
+    # from splitting them ("2", "76") would substring-match everything.
+    distinctive.update(
+        token.lower()
+        for token in re.findall(r"\d+\.\d+(?:\.\d+)?", short_topic or "")
+    )
     if not distinctive:
         return True
-    return any(token in text for token in distinctive)
+    return any(
+        re.search(r"(?<![a-z0-9])" + re.escape(token) + r"(?![a-z0-9])", text)
+        for token in distinctive
+    )
 
 
 def compact_sources(sources):
@@ -821,6 +829,19 @@ one per line. Do not number them or explain them.
                     continue
 
                 if not page or not page.get("text"):
+                    continue
+
+                # The snippet matched but the landed page may be a
+                # generic homepage/syndication shell: require the
+                # distinctive token in the actual page text too.
+                if not _result_matches_short_topic(
+                    short_topic,
+                    {
+                        "title": page.get("title") or "",
+                        "snippet": (page.get("text") or "")[:2000],
+                    },
+                ):
+                    print("Skipped page without distinctive topic token.")
                     continue
 
                 final_url = page.get("url") or url
