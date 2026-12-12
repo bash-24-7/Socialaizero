@@ -117,6 +117,24 @@ class RenderServiceTests(unittest.TestCase):
         hero.write_bytes(b"\x89PNG\r\n\x1a\n" + b"image")
         return service, runner, cleanup_calls, {"candidate_id": "cand_test"}, hero, battery
 
+    def test_lofi_track_seeded_into_studio_public(self):
+        from dataclasses import replace
+
+        service, runner, cleanup, candidate, hero, _ = self.make_service()
+        lofi = self.root / "lofi"
+        (lofi / "selected").mkdir(parents=True)
+        (lofi / "catalog.json").write_text(json.dumps({
+            "tracks": [{"filename": "a.mp3"}, {"filename": "b.mp3"}]
+        }), encoding="utf-8")
+        (lofi / "selected" / "a.mp3").write_bytes(b"fake-mp3-a")
+        (lofi / "selected" / "b.mp3").write_bytes(b"fake-mp3-b")
+        service.config = replace(service.config, lofi_dir=lofi)
+        result = service.render(candidate, hero)
+        self.assertTrue(result.ok, result.error_code)
+        music = service.config.studio_source / "public" / "bg_music.mp3"
+        self.assertTrue(music.is_file())
+        self.assertIn(music.read_bytes(), {b"fake-mp3-a", b"fake-mp3-b"})
+
     def test_success_records_hash_metadata_and_safe_environment(self):
         service, runner, cleanup, candidate, hero, _ = self.make_service()
         result = service.render(candidate, hero)

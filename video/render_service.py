@@ -59,6 +59,7 @@ class RenderConfig:
     height: int = 1920
     fps: int = 30
     visual_qa: bool = True
+    lofi_dir: Path = BASE_DIR / "tools" / "open-lofi"
 
     @classmethod
     def from_environ(cls, env):
@@ -80,6 +81,7 @@ class RenderConfig:
             height=_integer(env, "VIDEO_RENDER_HEIGHT", 1920),
             fps=_integer(env, "VIDEO_RENDER_FPS", 30),
             visual_qa=str(env.get("VIDEO_VISUAL_QA", "1")).lower() not in {"0", "false", "no"},
+            lofi_dir=Path(env.get("VIDEO_LOFI_DIR", BASE_DIR / "tools" / "open-lofi")),
         )
 
 
@@ -294,7 +296,40 @@ class RenderService:
         temporary = destination.with_name(destination.name + ".part")
         shutil.copyfile(hero, temporary)
         os.replace(temporary, destination)
+        self._seed_lofi_music(candidate_id)
         return job_dir
+
+    def _seed_lofi_music(self, candidate_id):
+        """Seed studio public/bg_music.mp3 from the local OpenLo-Fi clone.
+
+        Deterministic per candidate (sha256 of candidate_id modulo the
+        catalog). Fail-soft: any catalog/track problem leaves the
+        prepare step's synthesised placeholder fallback untouched.
+        """
+        try:
+            catalog = json.loads(
+                (self.config.lofi_dir / "catalog.json").read_text(encoding="utf-8")
+            )
+            tracks = [
+                t for t in (catalog.get("tracks") or [])
+                if isinstance(t, dict) and t.get("filename")
+            ]
+            if not tracks:
+                return
+            index = int(
+                hashlib.sha256(str(candidate_id).encode("utf-8")).hexdigest()[:8], 16
+            ) % len(tracks)
+            filename = Path(str(tracks[index]["filename"])).name
+            source = self.config.lofi_dir / "selected" / filename
+            if not source.is_file():
+                source = self.config.lofi_dir / filename
+            if not source.is_file():
+                return
+            public = self.config.studio_source / "public"
+            public.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, public / "bg_music.mp3")
+        except Exception:
+            return
 
     def _input_hash(self, job_dir):
         hero = job_dir / "hero.png"

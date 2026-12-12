@@ -55,6 +55,7 @@ video_studio/public/hero.*
 video_studio/public/broll.mp4
 video_studio/public/avatar.jpg
 video_studio/public/audio/
+video_studio/public/job_*/
 video_studio/public/whoosh.mp3
 video_studio/public/pop.mp3
 video_studio/public/bg_music.mp3
