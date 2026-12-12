@@ -501,8 +501,14 @@ def clean_queries(raw, topic):
         if not line:
             continue
 
-        if len(line) < 12 or len(line) > 180:
+        if len(line) < 8:
             continue
+
+        # Searches must stay short and relevant: cap at eight words so
+        # long sentence-style queries do not dilute retrieval.
+        words = line.split()
+        if len(words) > 8:
+            line = " ".join(words[:8])
 
         if line.lower() in {
             "search one", "search two", "query one",
