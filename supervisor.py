@@ -997,6 +997,19 @@ def main(argv=None):
         raise SystemExit("grace and cycle intervals must be >= 0")
 
     env = dict(os.environ)
+    # Remote-video enablement flags may live only in the private secrets
+    # file; the poll gate reads env while the coordinator falls back to
+    # secrets itself. Fill gaps from secrets, never override ambient env.
+    try:
+        import secrets_loader
+
+        for _name in ("REMOTE_VIDEO_ENABLED", "VIDEO_REMOTE_BACKEND"):
+            if not env.get(_name):
+                _value = secrets_loader.get_secret(_name)
+                if _value:
+                    env[_name] = _value
+    except Exception:
+        pass
     if args.dry_run:
         # Reuse the existing flags; never invent a new authorization switch.
         env["PUBLISHING_ENABLED"] = "1"

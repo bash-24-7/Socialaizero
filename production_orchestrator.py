@@ -804,6 +804,20 @@ def _effective_environment(policy, env=None):
     policy_env = automation_policy.policy_environment(policy)
     base = dict(policy_env)
     base.update(os.environ)
+    # Remote-video enablement flags may live only in the private secrets
+    # file; the stage gates below read env while the coordinator itself
+    # already falls back to secrets. Fill gaps from secrets, never
+    # override an explicitly provided environment value.
+    try:
+        import secrets_loader
+
+        for _name in ("REMOTE_VIDEO_ENABLED", "VIDEO_REMOTE_BACKEND"):
+            if not base.get(_name):
+                _value = secrets_loader.get_secret(_name)
+                if _value:
+                    base[_name] = _value
+    except Exception:
+        pass
     base["SOCIALAI_SCHEDULE_STATE_PATH"] = str(
         Path(BASE_DIR) / policy["storage"]["scheduler_state"]
     )

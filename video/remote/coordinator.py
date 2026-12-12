@@ -62,7 +62,7 @@ class RemoteProductionCoordinator:
         )
         if backend == "kaggle":
             secret_names += (
-                "KAGGLE_USERNAME", "KAGGLE_KEY",
+                "KAGGLE_USERNAME", "KAGGLE_KEY", "KAGGLE_SECRETS_DATASET",
                 "KAGGLE_ACCESS_TOKEN", "KAGGLE_API_TOKEN",
             )
         for name in secret_names:
