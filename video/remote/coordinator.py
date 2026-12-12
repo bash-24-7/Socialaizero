@@ -16,6 +16,31 @@ from video.remote.r2 import R2ObjectStore
 from video.remote.store import JobRepository
 
 
+# Downstream direction appended to the phone Gemini video prompt for the
+# Kaggle/OpenCode production agent (Kimi 3.1 Pro via NVIDIA). Gemini must
+# supply the verified facts; this only fixes format, style archetypes,
+# and toolchain expectations - it never adds facts of its own.
+VIDEO_DIRECTION = (
+    "Video direction (tech/AI news, Randomly Wired): vertical 1080x1920, "
+    "30fps, about 35 seconds, five scenes (s1 hook, s2 what happened, "
+    "s3 the numbers or how it works, s4 why it matters, s5 takeaway). "
+    "On-screen text must use only verified facts, dates and numbers from "
+    "the evidence package, verbatim. Pick ONE visual archetype that fits "
+    "the story: kinetic-type explainer (bang-motion), vox collage "
+    "(vox-explainer), product teardown (labelled part-by-part reveal), "
+    "anatomy diagram (labelled system/cutaway), factory process "
+    "(step-by-step how-it-is-made flow), tiny-charts (animated bar/line/"
+    "comparison charts for every number), seecode diagram (animated "
+    "system/code-flow diagram), or anima-style character motion. Render "
+    "with the remotion/animate engines available in the kernel. Voice: "
+    "Pocket TTS narration at a clear newsreader pace under the on-screen "
+    "text. Music: calm lofi bed (open-lofi) under narration, ducked. "
+    "SFX: short whoosh/pop/tick cues on scene changes and chart reveals "
+    "only - never over narration words. Distinguish company-reported "
+    "claims from independently verified results on screen when both exist."
+)
+
+
 class RemoteProductionCoordinator:
     def __init__(self, candidate_file, editorial, client, *, submissions_per_poll=1, downloads_per_poll=1,
                  download_with_media=True, phone_content_enabled=False):
@@ -36,7 +61,10 @@ class RemoteProductionCoordinator:
             "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY",
         )
         if backend == "kaggle":
-            secret_names += ("KAGGLE_USERNAME", "KAGGLE_KEY")
+            secret_names += (
+                "KAGGLE_USERNAME", "KAGGLE_KEY",
+                "KAGGLE_ACCESS_TOKEN", "KAGGLE_API_TOKEN",
+            )
         for name in secret_names:
             if not env.get(name):
                 try:
@@ -47,11 +75,13 @@ class RemoteProductionCoordinator:
                     env[name] = value
         repository = JobRepository(R2ObjectStore.from_environ(env))
         if backend == "kaggle":
-            from video.remote.kaggle import KaggleConfig, KaggleController
+            from video.remote.kaggle import KaggleConfig, KaggleController, load_access_token
 
             controller = KaggleController(KaggleConfig(
                 username=env.get("KAGGLE_USERNAME", ""),
                 api_key=env.get("KAGGLE_KEY") or env.get("KAGGLE_API_KEY", ""),
+                access_token=load_access_token(env),
+                secrets_dataset=str(env.get("KAGGLE_SECRETS_DATASET") or "").strip(),
                 repo_url=env.get(
                     "SOCIALAI_VIDEO_REPO_URL",
                     "https://github.com/bash-24-7/socialai-video-production.git",
@@ -114,12 +144,7 @@ class RemoteProductionCoordinator:
             image_prompt = writer.extract_section(text, "IMAGE PROMPT") or ""
             video_prompt = ""
             if image_prompt:
-                video_prompt = (
-                    f"{image_prompt}\n"
-                    "Video direction: vertical 1080x1920 kinetic-type explainer, "
-                    "about 35 seconds; on-screen text must use only verified "
-                    "facts, dates and numbers from the evidence package."
-                )
+                video_prompt = f"{image_prompt}\n{VIDEO_DIRECTION}"
             phone_content = {
                 "caption": sections.get("facebook") or "",
                 "instagram_caption": sections.get("instagram") or "",

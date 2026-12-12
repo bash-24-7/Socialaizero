@@ -2,16 +2,20 @@
 """Manage Kaggle video-generation kernels from Termux via the Kaggle CLI.
 
 Install the CLI into an isolated venv (keeps supervisor deps untouched).
-Pin 1.6.17 on Termux: the latest release pulls rpds-py (Rust build) which
-has no Termux wheel:
+Pin 1.7.4.2 on Termux: newer releases (1.8+/2.x) pull rpds-py (Rust build,
+no Termux wheel) and their kagglesdk access-token imports are broken
+upstream against the published kagglesdk. This project therefore talks
+REST Bearer auth directly (see video/remote/kaggle.py) and uses the CLI
+only for legacy username/key operations:
     python3 -m venv ~/.venvs/kaggle
-    ~/.venvs/kaggle/bin/pip install "kaggle==1.6.17"
+    ~/.venvs/kaggle/bin/pip install "kaggle==1.7.4.2"
 
 Authenticate once (from kaggle.com/settings/api -> Create New Token):
     mkdir -p ~/.kaggle && chmod 700 ~/.kaggle
-    # place kaggle.json ({"username": ..., "key": ...}) at ~/.kaggle/kaggle.json
-    chmod 600 ~/.kaggle/kaggle.json
-or export KAGGLE_USERNAME / KAGGLE_KEY in the environment.
+    # place the KGAT access token at ~/.kaggle/access_token (preferred),
+    # or kaggle.json ({"username": ..., "key": ...}) for legacy CLI auth:
+    chmod 600 ~/.kaggle/access_token
+or export KAGGLE_USERNAME plus KAGGLE_KEY / KAGGLE_ACCESS_TOKEN.
 
 Commands:
     check                     CLI binary/venv + credential presence report
@@ -40,7 +44,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from video.remote.kaggle import build_kernel_script, kernel_slug_for_job  # noqa: E402
+from video.remote.kaggle import (  # noqa: E402
+    KaggleConfig,
+    KaggleController,
+    build_kernel_script,
+    kernel_slug_for_job,
+    load_access_token,
+)
 
 DEFAULT_REPO_URL = "https://github.com/bash-24-7/socialai-video-production.git"
 VENV_KAGGLE = Path.home() / ".venvs" / "kaggle" / "bin" / "kaggle"
@@ -64,7 +74,7 @@ def _run_kaggle(args, timeout=300):
         raise RuntimeError(
             "kaggle CLI not found: install with "
             "python3 -m venv ~/.venvs/kaggle && "
-            "~/.venvs/kaggle/bin/pip install \"kaggle==1.6.17\""
+            "~/.venvs/kaggle/bin/pip install \"kaggle==1.7.4.2\""
         )
     return subprocess.run(
         [binary] + list(args),
@@ -87,12 +97,33 @@ def resolve_username(explicit=None, environ=None, config_path=None):
     return username or None
 
 
-def credentials_present(environ=None, config_path=None):
+def secrets_username():
+    """KAGGLE_USERNAME from the private secrets file, if configured."""
+    try:
+        import secrets_loader
+
+        return secrets_loader.get_secret("KAGGLE_USERNAME") or None
+    except Exception:
+        return None
+
+
+def effective_username(explicit=None):
+    return resolve_username(explicit) or secrets_username()
+
+
+def legacy_credentials_present(environ=None, config_path=None):
     env = os.environ if environ is None else environ
     if env.get("KAGGLE_USERNAME") and (env.get("KAGGLE_KEY") or env.get("KAGGLE_API_KEY")):
         return True
     path = Path(config_path or (Path.home() / ".kaggle" / "kaggle.json"))
     return path.is_file()
+
+
+def credentials_present(environ=None, config_path=None):
+    if legacy_credentials_present(environ, config_path):
+        return True
+    env = os.environ if environ is None else environ
+    return bool(load_access_token(env))
 
 
 def kernel_ref(job_id_or_slug, username):
@@ -106,7 +137,8 @@ def kernel_ref(job_id_or_slug, username):
     return f"{username.strip().lower()}/{slug}"
 
 
-def prepare_bundle(job_id, out_dir, username, repo_url=DEFAULT_REPO_URL, branch="main"):
+def prepare_bundle(job_id, out_dir, username, repo_url=DEFAULT_REPO_URL, branch="main",
+                   secrets_dataset=None):
     """Materialize kernel.py + kernel-metadata.json for one job."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -121,7 +153,11 @@ def prepare_bundle(job_id, out_dir, username, repo_url=DEFAULT_REPO_URL, branch=
         "is_private": True,
         "enable_gpu": False,
         "enable_internet": True,
-        "dataset_sources": [],
+        "dataset_sources": (
+            [secrets_dataset]
+            if secrets_dataset
+            else [d for d in [str(os.environ.get("KAGGLE_SECRETS_DATASET") or "").strip()] if d]
+        ),
         "kernel_sources": [],
         "competition_sources": [],
         "model_sources": [],
@@ -141,11 +177,17 @@ def cmd_check(args):
             version = (proc.stdout or proc.stderr or "").strip()
         except Exception as error:
             version = f"unavailable: {type(error).__name__}"
+    token_present = bool(load_access_token())
     report = {
         "binary": binary,
         "version": version,
         "credentials_present": credentials_present(),
-        "username": resolve_username(),
+        "access_token_present": token_present,
+        "legacy_credentials_present": legacy_credentials_present(),
+        "auth_mode": "access_token" if token_present else (
+            "legacy" if credentials_present() else None
+        ),
+        "username": effective_username(),
         "api_base": "https://www.kaggle.com/api/v1",
     }
     print(json.dumps(report, indent=2))
@@ -153,7 +195,7 @@ def cmd_check(args):
 
 
 def cmd_prepare(args):
-    username = resolve_username(args.username)
+    username = effective_username(args.username)
     if not username:
         print("error: Kaggle username unavailable (--username, KAGGLE_USERNAME, "
               "or ~/.kaggle/kaggle.json)", file=sys.stderr)
@@ -166,12 +208,32 @@ def cmd_prepare(args):
     return 0
 
 
+def _token_controller(username, args):
+    return KaggleController(KaggleConfig(
+        username=username,
+        api_key="",
+        repo_url=getattr(args, "repo_url", DEFAULT_REPO_URL),
+        branch=getattr(args, "branch", "main"),
+        access_token=load_access_token(),
+        secrets_dataset=str(os.environ.get("KAGGLE_SECRETS_DATASET") or "").strip(),
+    ))
+
+
 def cmd_push(args):
-    username = resolve_username(args.username)
+    username = effective_username(args.username)
     if not username:
         print("error: Kaggle username unavailable (--username, KAGGLE_USERNAME, "
               "or ~/.kaggle/kaggle.json)", file=sys.stderr)
         return 2
+    if load_access_token() and not legacy_credentials_present():
+        # kaggle CLI <=1.7 cannot use KGAT access tokens; push via REST.
+        try:
+            result = _token_controller(username, args).launch(args.job_id)
+        except Exception as error:
+            print(f"error: Kaggle REST push failed: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0
     out = prepare_bundle(
         args.job_id, args.out, username,
         repo_url=args.repo_url, branch=args.branch,
@@ -183,12 +245,22 @@ def cmd_push(args):
 
 
 def cmd_status(args):
-    username = resolve_username(args.username)
+    username = effective_username(args.username)
     if not username:
         print("error: Kaggle username unavailable (--username, KAGGLE_USERNAME, "
               "or ~/.kaggle/kaggle.json)", file=sys.stderr)
         return 2
     ref = kernel_ref(args.job_id, username)
+    if load_access_token() and not legacy_credentials_present():
+        try:
+            response = _token_controller(username, args)._request(
+                "GET", f"kernels/status/{ref}", timeout=30
+            )
+            print((response.text or "")[-2000:])
+        except Exception as error:
+            print(f"error: Kaggle REST status failed: {error}", file=sys.stderr)
+            return 1
+        return 0
     proc = _run_kaggle(["kernels", "status", ref])
     print((proc.stdout or "")[-2000:])
     print((proc.stderr or "")[-2000:], file=sys.stderr)
@@ -196,12 +268,17 @@ def cmd_status(args):
 
 
 def cmd_output(args):
-    username = resolve_username(args.username)
+    username = effective_username(args.username)
     if not username:
         print("error: Kaggle username unavailable (--username, KAGGLE_USERNAME, "
               "or ~/.kaggle/kaggle.json)", file=sys.stderr)
         return 2
     ref = kernel_ref(args.job_id, username)
+    if load_access_token() and not legacy_credentials_present():
+        print("error: kernel output download needs legacy kaggle CLI credentials "
+              "(~/.kaggle/kaggle.json); access-token mode supports push/status via REST",
+              file=sys.stderr)
+        return 2
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     proc = _run_kaggle(["kernels", "output", ref, "-p", str(out)], timeout=600)

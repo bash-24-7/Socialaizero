@@ -65,6 +65,72 @@ class KaggleControllerTests(unittest.TestCase):
         self.assertEqual(result["name"], f"socialai-job-{'a' * 32}")
         self.assertEqual(result["state"], "queued")
 
+    def test_launch_with_access_token_uses_bearer(self):
+        seen = {}
+
+        def handler(method, url, kwargs):
+            seen["kwargs"] = kwargs
+            return FakeResponse({"ref": "testuser/socialai-job-aaa", "url": "https://www.kaggle.com/x"})
+
+        config = _config(api_key="", access_token="KGAT-fake-token")
+        controller = KaggleController(config, session=FakeSession(handler))
+        result = controller.launch(JOB_ID)
+        self.assertEqual(seen["kwargs"]["headers"]["Authorization"], "Bearer KGAT-fake-token")
+        self.assertNotIn("auth", seen["kwargs"])
+        self.assertEqual(result["state"], "queued")
+
+    def test_access_token_without_username_cannot_launch(self):
+        config = KaggleConfig("", "", access_token="KGAT-fake-token")
+        controller = KaggleController(config, session=FakeSession(lambda *a: None))
+        # Token alone authenticates, but kernel refs need a username.
+        self.assertEqual(controller.ensure_available()["state"], "available")
+        with self.assertRaisesRegex(RuntimeError, "KAGGLE_USERNAME_MISSING"):
+            controller.launch(JOB_ID)
+
+    def test_load_access_token_env_then_file(self):
+        from video.remote.kaggle import load_access_token
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "access_token"
+            self.assertEqual(load_access_token({}, path), "")
+            path.write_text("  KGAT-from-file\n", encoding="utf-8")
+            self.assertEqual(load_access_token({}, path), "KGAT-from-file")
+            self.assertEqual(
+                load_access_token({"KAGGLE_ACCESS_TOKEN": "KGAT-from-env"}, path),
+                "KGAT-from-env",
+            )
+            self.assertEqual(
+                load_access_token({"KAGGLE_API_TOKEN": "KGAT-alt-env"}, path),
+                "KGAT-alt-env",
+            )
+
+    def test_launch_attaches_secrets_dataset_and_validates(self):
+        seen = {}
+
+        def handler(method, url, kwargs):
+            seen["kwargs"] = kwargs
+            return FakeResponse({"ref": "testuser/socialai-job-aaa", "url": "https://www.kaggle.com/x"})
+
+        config = _config(api_key="", access_token="KGAT-fake", secrets_dataset="testuser/socialai-secrets")
+        controller = KaggleController(config, session=FakeSession(handler))
+        controller.launch(JOB_ID)
+        metadata = json.loads(seen["kwargs"]["data"]["metadata"])
+        self.assertEqual(metadata["dataset_sources"], ["testuser/socialai-secrets"])
+        with self.assertRaisesRegex(ValueError, "kaggle_secrets_dataset_invalid"):
+            KaggleController(
+                _config(secrets_dataset="not-a-dataset-ref"),
+                session=FakeSession(handler),
+            )
+
+    def test_kernel_script_has_dataset_secret_fallback(self):
+        script = build_kernel_script(
+            JOB_ID,
+            "https://github.com/bash-24-7/socialai-video-production.git",
+            "main",
+        )
+        self.assertIn("/kaggle/input/*/secrets.env", script)
+        self.assertIn("UserSecretsClient", script)
+
     def test_missing_credentials_fail_closed(self):
         controller = KaggleController(KaggleConfig("", ""), session=FakeSession(lambda *a: None))
         with self.assertRaisesRegex(RuntimeError, "KAGGLE_CREDENTIALS_MISSING"):
@@ -85,6 +151,57 @@ class KaggleControllerTests(unittest.TestCase):
 
         controller = KaggleController(_config(), session=FakeSession(handler))
         self.assertEqual(controller.kernel_status(JOB_ID), "complete")
+
+    def test_kernel_script_installs_full_toolchain(self):
+        script = build_kernel_script(
+            JOB_ID,
+            "https://github.com/bash-24-7/socialai-video-production.git",
+            "main",
+        )
+        for needle in (
+            "_ensure_opencode",
+            "opencode-ai",
+            "video.remote.opencode_worker",
+            "nvidia/moonshotai/kimi-k3.1-pro",
+            "moonshotai/kimi-k3.1-pro",
+            "https://integrate.api.nvidia.com/v1",
+            "sync_repositories.py",
+            "pocket-tts",
+            "SOCIALAI_TOOLS_DIR",
+        ):
+            self.assertIn(needle, script)
+        for _name, url in kaggle_mod.TOOL_REPOS:
+            self.assertIn(url, script)
+        self.assertIn("haidrrrry/claude-remotion-skill", script)
+        self.assertIn("Aryanutkarsh/SeeCode", script)
+        self.assertIn("btahir/open-lofi", script)
+
+    def test_video_direction_and_gemini_prompts_cover_toolchain(self):
+        from video.remote.coordinator import VIDEO_DIRECTION
+
+        for needle in (
+            "Pocket TTS",
+            "lofi",
+            "tiny-charts",
+            "seecode",
+            "teardown",
+            "anatomy",
+            "factory process",
+            "anima-style",
+            "company-reported",
+        ):
+            self.assertIn(needle, VIDEO_DIRECTION)
+        root = Path(__file__).resolve().parents[1]
+        system_prompt = (root / "ai" / "system_prompt.txt").read_text(encoding="utf-8")
+        self.assertIn("VIDEO PROMPT DETAILS", system_prompt)
+        self.assertIn("Pocket TTS", system_prompt)
+        self.assertIn("company-reported", system_prompt)
+        writer = (root / "ai" / "content_writer.py").read_text(encoding="utf-8")
+        self.assertIn("VIDEO PROMPT DETAILS", writer)
+        self.assertIn("Pocket TTS", writer)
+        editorial = (root / "ai" / "phone_editorial_prompt.txt").read_text(encoding="utf-8")
+        self.assertIn("Pocket TTS", editorial)
+        self.assertIn("tiny-charts", editorial)
 
     def test_build_kernel_script_validates_inputs(self):
         with self.assertRaises(ValueError):
@@ -135,6 +252,33 @@ class CoordinatorKaggleSelectionTests(unittest.TestCase):
             self.assertTrue(coordinator.phone_content_enabled)
             self.assertFalse(coordinator.client.require_free_quota)
             self.assertEqual(Path(temp), Path(coordinator.candidate_file).parents[2])
+
+    def test_from_environ_selects_kaggle_with_access_token(self):
+        _FakeKaggleController.instances = []
+        with tempfile.TemporaryDirectory() as temp:
+            env = {
+                "VIDEO_REMOTE_BACKEND": "kaggle",
+                "JOB_SIGNING_KEY": "test-signing-key",
+                "R2_ENDPOINT": "https://example.r2.cloudflarestorage.com",
+                "R2_BUCKET": "bucket",
+                "R2_ACCESS_KEY_ID": "access",
+                "R2_SECRET_ACCESS_KEY": "secret",
+                "KAGGLE_USERNAME": "testuser",
+                "KAGGLE_ACCESS_TOKEN": "KGAT-fake-token",
+                "CODESPACE_BRANCH": "main",
+                "SOCIALAI_ROOT": temp,
+            }
+            with mock.patch(
+                "video.remote.coordinator.JobRepository", return_value=object()
+            ), mock.patch(
+                "video.remote.kaggle.KaggleController", _FakeKaggleController
+            ):
+                from video.remote.coordinator import RemoteProductionCoordinator
+
+                RemoteProductionCoordinator.from_environ(env)
+            config = _FakeKaggleController.instances[0].config
+            self.assertEqual(config.access_token, "KGAT-fake-token")
+            self.assertEqual(config.username, "testuser")
 
     def test_phone_video_content_falls_back_empty_on_generation_error(self):
         from video.remote.coordinator import RemoteProductionCoordinator

@@ -24,3 +24,10 @@ brief purpose-led items), narration_concept, visual_direction,
 footage_requirements (list), technical_details (list), and brand_ending
 (Randomly Wired). This is an initial creative brief, not an executable scene
 manifest. Do not output code, commands, API details, or secrets.
+Within visual_direction and technical_details, name exactly one visual
+archetype that fits the story - kinetic-type explainer, vox collage,
+product teardown, anatomy diagram, factory process, tiny-charts (animated
+charts for every supported number), seecode diagram, or anima-style
+character motion - and state the audio direction: Pocket TTS narration
+tone/pace, calm lofi music mood, and any SFX cues (never over narration
+words). On-screen text may use only verified facts and numbers.

@@ -7,16 +7,24 @@ installs Node/Remotion if needed, and runs the same legacy
 Remotion render, R2 artifact upload). Phone monitoring still reads job
 state from R2; kernel status is diagnostic only.
 
-Credentials (added by the operator, never committed): KAGGLE_USERNAME +
-KAGGLE_KEY (API token from kaggle.com/settings/api) on the phone, and
-JOB_SIGNING_KEY / R2_* / KIMI_API_KEY (or MOONSHOT/NVIDIA) / GH_TOKEN as
-Kaggle kernel secrets.
+Credentials (added by the operator, never committed), either of:
+- legacy KAGGLE_USERNAME + KAGGLE_KEY (HTTP Basic auth), or
+- a Kaggle access token (``KGAT_...`` from kaggle.com/settings/api) via
+  KAGGLE_ACCESS_TOKEN / KAGGLE_API_TOKEN or ``~/.kaggle/access_token``
+  (HTTP Bearer auth; preferred - the published kaggle CLI >=1.8 access
+  token support is broken upstream on Termux, this controller talks REST
+  directly). KAGGLE_USERNAME is still required in token mode because
+  kernel refs are ``<username>/<slug>``.
+Plus JOB_SIGNING_KEY / R2_* / KIMI_API_KEY (or MOONSHOT/NVIDIA) / GH_TOKEN
+as Kaggle kernel secrets.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import requests
 
@@ -26,6 +34,7 @@ API_BASE = "https://www.kaggle.com/api/v1"
 _REPO_RE = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?")
 _BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
 _USERNAME_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_DATASET_RE = re.compile(r"[A-Za-z0-9_-]{1,64}/[a-z0-9][a-z0-9-]{0,127}")
 
 _SECRET_NAMES = (
     "JOB_SIGNING_KEY", "R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID",
@@ -33,6 +42,39 @@ _SECRET_NAMES = (
     "NVIDIA_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL", "GH_TOKEN",
     "GITHUB_TOKEN",
 )
+
+# Extra video-toolchain clones installed fail-soft inside the Kaggle kernel
+# (the pinned production engines - remotion/animate/bang-motion/
+# openmontage/vox-explainer - come from codespaces/repositories.lock.json
+# in the production repo via its sync script, not from this list).
+TOOL_REPOS = (
+    ("claude-remotion-skill", "https://github.com/haidrrrry/claude-remotion-skill"),
+    ("seecode", "https://github.com/Aryanutkarsh/SeeCode"),
+    ("open-lofi", "https://github.com/btahir/open-lofi"),
+)
+
+
+ACCESS_TOKEN_PATH = Path.home() / ".kaggle" / "access_token"
+
+
+def load_access_token(environ=None, path=None):
+    """Return the configured Kaggle access token, or "" if none.
+
+    Precedence: KAGGLE_ACCESS_TOKEN / KAGGLE_API_TOKEN environment
+    (or secrets-loader env dict passed in), then the operator token
+    file ``~/.kaggle/access_token`` (single token, whitespace-trimmed).
+    """
+    env = os.environ if environ is None else environ
+    for name in ("KAGGLE_ACCESS_TOKEN", "KAGGLE_API_TOKEN"):
+        value = str(env.get(name) or "").strip()
+        if value:
+            return value
+    token_path = Path(path) if path else ACCESS_TOKEN_PATH
+    try:
+        text = token_path.read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return ""
+    return text.split()[0] if text.split() else ""
 
 
 @dataclass(frozen=True)
@@ -42,6 +84,14 @@ class KaggleConfig:
     repo_url: str = "https://github.com/bash-24-7/socialai-video-production.git"
     branch: str = "main"
     title_prefix: str = "SocialAI Zero"
+    # New-style KGAT access token; when set, Bearer auth replaces
+    # legacy username/api_key Basic auth (username still needed for refs).
+    access_token: str = ""
+    # Optional private dataset ("annialisa/socialai-secrets") holding a
+    # secrets.env fallback file. Kaggle API-pushed kernels cannot attach
+    # UI secrets (no metadata field exists), so dataset_sources is the
+    # only push-time channel that survives; see KAGGLE_VIDEO_TOOLCHAIN.md.
+    secrets_dataset: str = ""
 
 
 def kernel_slug_for_job(job_id):
@@ -58,7 +108,8 @@ def build_kernel_script(job_id, repo_url, branch):
         raise ValueError("kaggle_repo_url_invalid")
     if not _BRANCH_RE.fullmatch(branch or "") or ".." in branch.split("/"):
         raise ValueError("kaggle_branch_invalid")
-    return '''import os
+    return '''import glob
+import os
 import shutil
 import subprocess
 import sys
@@ -72,21 +123,36 @@ _SECRET_NAMES = __SECRET_NAMES__
 
 
 def _load_secrets():
+    # UI-attached Kaggle secrets rarely survive API pushes, so treat them
+    # as best-effort only and always apply the private-dataset fallback
+    # (secrets.env attached via kernel metadata dataset_sources) for any
+    # name still missing afterwards.
     try:
         from kaggle_secrets import UserSecretsClient
-    except Exception:
-        return
-    try:
+
         client = UserSecretsClient()
+        for name in _SECRET_NAMES:
+            try:
+                value = client.get_secret(name)
+            except Exception:
+                continue
+            if value:
+                os.environ.setdefault(name, value)
     except Exception:
-        return
-    for name in _SECRET_NAMES:
+        pass
+    for _path in sorted(glob.glob("/kaggle/input/*/secrets.env")):
         try:
-            value = client.get_secret(name)
-        except Exception:
+            _lines = open(_path, encoding="utf-8", errors="ignore").read().splitlines()
+        except OSError:
             continue
-        if value:
-            os.environ[name] = value
+        for _line in _lines:
+            _line = _line.strip()
+            if not _line or _line.startswith("#") or "=" not in _line:
+                continue
+            _key, _value = _line.split("=", 1)
+            _key = _key.strip()
+            if _key in _SECRET_NAMES and _key not in os.environ:
+                os.environ[_key] = _value.strip().strip(chr(34)).strip(chr(39))
 
 
 def _ensure_node():
@@ -103,6 +169,36 @@ def _ensure_node():
             tf.extractall("/tmp/node-dist")
     bindir = "/tmp/node-dist/node-v20.18.1-linux-x64/bin"
     os.environ["PATH"] = bindir + ":" + os.environ.get("PATH", "")
+
+
+def _ensure_opencode():
+    found = shutil.which("opencode")
+    if found:
+        return found
+    npm = shutil.which("npm")
+    if not npm:
+        return None
+    try:
+        subprocess.run(
+            [npm, "install", "-g", "opencode-ai"],
+            check=False, timeout=900, capture_output=True, text=True,
+        )
+    except Exception:
+        return None
+    return shutil.which("opencode")
+
+
+def _clone_tool(url, dest):
+    if os.path.isdir(dest):
+        return dest
+    try:
+        result = subprocess.run(
+            ["git", "clone", "--depth", "1", url, dest],
+            check=False, timeout=600, capture_output=True, text=True,
+        )
+    except Exception:
+        return None
+    return dest if result.returncode == 0 else None
 
 
 _load_secrets()
@@ -135,10 +231,57 @@ _studio = os.path.join(_root, "video_studio")
 if os.path.isfile(os.path.join(_studio, "package.json")):
     subprocess.run(["npm", "install"], cwd=_studio, check=False)
     subprocess.run(["npx", "remotion", "browser", "ensure"], cwd=_studio, check=False)
+# NVIDIA Kimi defaults shared by the legacy worker (OpenAI-compatible
+# client) and the repo OpenCode config (codespaces/opencode.json nvidia
+# provider): Kimi 3.1 Pro via NVIDIA NIM when an NVIDIA key is present.
+if os.environ.get("NVIDIA_API_KEY"):
+    os.environ.setdefault("KIMI_BASE_URL", "https://integrate.api.nvidia.com/v1")
+    os.environ.setdefault("KIMI_MODEL", "moonshotai/kimi-k3.1-pro")
+# Pinned specialist engines (remotion/animate/bang-motion/openmontage/
+# vox-explainer) synced fail-soft from the production repo lockfile.
+_sync = os.path.join(_root, "codespaces", "scripts", "sync_repositories.py")
+if os.path.isfile(_sync):
+    try:
+        subprocess.run(
+            [sys.executable, _sync], cwd=_root,
+            check=False, timeout=1800, capture_output=True, text=True,
+        )
+    except Exception:
+        pass
+# Extra toolchain clones + Pocket TTS voice, all fail-soft: a missing
+# tool must never kill an otherwise renderable job (QA gates still apply).
+_tools = "/tmp/socialai-tools"
+for _tool_name, _tool_url in __TOOL_REPOS__:
+    _clone_tool(_tool_url, os.path.join(_tools, _tool_name))
+try:
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-q", "pocket-tts"],
+        check=False, timeout=900, capture_output=True, text=True,
+    )
+except Exception:
+    pass
+_opencode = _ensure_opencode()
 _env = dict(os.environ)
-_env["CODESPACE_VIDEO_BACKEND"] = "legacy"
+_env.setdefault("SOCIALAI_TOOLS_DIR", _tools)
+_has_agent_key = any(
+    os.environ.get(_name)
+    for _name in ("NVIDIA_API_KEY", "KIMI_API_KEY", "MOONSHOT_API_KEY")
+)
+if _opencode and _has_agent_key:
+    _env["CODESPACE_VIDEO_BACKEND"] = "opencode"
+    _env["OPENCODE_BIN"] = _opencode
+    if not _env.get("OPENCODE_MODEL"):
+        _env["OPENCODE_MODEL"] = (
+            "nvidia/moonshotai/kimi-k3.1-pro"
+            if os.environ.get("NVIDIA_API_KEY")
+            else "moonshot/kimi-k3.1-pro"
+        )
+    _module = "video.remote.opencode_worker"
+else:
+    _env["CODESPACE_VIDEO_BACKEND"] = "legacy"
+    _module = "video.remote.worker"
 _proc = subprocess.run(
-    [sys.executable, "-m", "video.remote.worker", "--job-id", JOB_ID],
+    [sys.executable, "-m", _module, "--job-id", JOB_ID],
     cwd=_root,
     env=_env,
 )
@@ -146,7 +289,8 @@ raise SystemExit(_proc.returncode)
 '''.replace("__JOB_ID__", json.dumps(job_id)) \
    .replace("__REPO_URL__", json.dumps(repo_url)) \
    .replace("__BRANCH__", json.dumps(branch)) \
-   .replace("__SECRET_NAMES__", repr(_SECRET_NAMES))
+   .replace("__SECRET_NAMES__", repr(_SECRET_NAMES)) \
+   .replace("__TOOL_REPOS__", repr(TOOL_REPOS))
 
 
 class KaggleController:
@@ -161,21 +305,44 @@ class KaggleController:
             raise ValueError("kaggle_repo_url_invalid")
         if not _BRANCH_RE.fullmatch(config.branch or "") or ".." in config.branch.split("/"):
             raise ValueError("kaggle_branch_invalid")
+        if config.secrets_dataset and not _DATASET_RE.fullmatch(config.secrets_dataset):
+            raise ValueError("kaggle_secrets_dataset_invalid")
 
-    def _credentials(self):
+    def _access_token(self):
+        return (self.config.access_token or "").strip()
+
+    def _require_credentials(self):
+        if self._access_token():
+            return
         username = (self.config.username or "").strip()
         api_key = (self.config.api_key or "").strip()
         if not username or not api_key:
             raise RuntimeError("KAGGLE_CREDENTIALS_MISSING")
-        return username, api_key
+
+    def _username_for_ref(self):
+        username = (self.config.username or "").strip()
+        if not username:
+            raise RuntimeError("KAGGLE_USERNAME_MISSING")
+        return username.lower()
 
     def _request(self, method, path, *, timeout=120, **kwargs):
-        username, api_key = self._credentials()
+        self._require_credentials()
+        token = self._access_token()
+        auth_kwargs = {}
+        if token:
+            headers = dict(kwargs.pop("headers", {}) or {})
+            headers["Authorization"] = f"Bearer {token}"
+            auth_kwargs["headers"] = headers
+        else:
+            auth_kwargs["auth"] = (
+                (self.config.username or "").strip(),
+                (self.config.api_key or "").strip(),
+            )
         response = self.session.request(
             method,
             f"{API_BASE}/{path}",
-            auth=(username, api_key),
             timeout=timeout,
+            **auth_kwargs,
             **kwargs,
         )
         if int(getattr(response, "status_code", 0) or 0) >= 400:
@@ -185,21 +352,22 @@ class KaggleController:
         return response
 
     def ensure_available(self):
-        username, _key = self._credentials()
-        return {"name": username, "state": "available"}
+        self._require_credentials()
+        username = (self.config.username or "").strip()
+        return {"name": username or "kaggle", "state": "available"}
 
     def billing_usage(self):
         """CPU kernels are not minute-billed like Codespaces; report quota
         as effectively unlimited once credentials validate. The phone
         coordinator disables the Codespaces free-quota gate for Kaggle."""
-        self._credentials()
+        self._require_credentials()
         return {"total_included_minutes": 10 ** 9, "total_minutes_used": 0}
 
     def launch(self, job_id):
         slug = kernel_slug_for_job(job_id)
         self.ensure_available()
         script = build_kernel_script(job_id, self.config.repo_url, self.config.branch)
-        username = self.config.username.strip().lower()
+        username = self._username_for_ref()
         metadata = {
             "id": f"{username}/{slug}",
             "title": f"{self.config.title_prefix} {job_id[-8:]}",
@@ -209,7 +377,9 @@ class KaggleController:
             "is_private": True,
             "enable_gpu": False,
             "enable_internet": True,
-            "dataset_sources": [],
+            "dataset_sources": (
+                [self.config.secrets_dataset] if self.config.secrets_dataset else []
+            ),
             "kernel_sources": [],
             "competition_sources": [],
             "model_sources": [],
@@ -236,7 +406,7 @@ class KaggleController:
     def kernel_status(self, job_id):
         """Diagnostic kernel status (phone job state itself lives in R2)."""
         slug = kernel_slug_for_job(job_id)
-        username = self.config.username.strip().lower()
+        username = self._username_for_ref()
         response = self._request(
             "GET", f"kernels/status/{username}/{slug}", timeout=30
         )
@@ -248,6 +418,6 @@ class KaggleController:
 
     def stop(self, name):
         slug = kernel_slug_for_job(name) if ID_RE.fullmatch(name or "") else name
-        username = self.config.username.strip().lower()
+        username = self._username_for_ref()
         self._request("POST", f"kernels/cancel/{username}/{slug}", timeout=60)
         return {"name": slug, "state": "cancel_requested"}
