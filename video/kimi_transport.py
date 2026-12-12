@@ -30,14 +30,47 @@ def classify_status(status):
         return "KIMI_REQUEST_INVALID", False
     if status == 404:
         return "KIMI_MODEL_OR_ENDPOINT_NOT_FOUND", False
+    if status == 422:
+        return "KIMI_UPSTREAM_ERROR_422", False
     return "KIMI_HTTP_ERROR", False
 
 
-def _delay(attempt, headers, random_fn):
+def _delay(attempt, headers, random_fn, status=None):
     value = (headers or {}).get("Retry-After")
-    if value and str(value).isdigit():
-        return min(30, int(value))
+    retry_after = int(value) if value and str(value).isdigit() else 0
+    if status == 503:
+        # Provider overload queue (e.g. NVIDIA router max_wait_ms):
+        # hold a full 10s before retrying the SAME request in place,
+        # instead of restarting work or hammering with 1-4s backoff.
+        return min(30.0, max(10.0, float(retry_after)))
+    if retry_after:
+        return min(30, retry_after)
     return min(30.0, 1.5 * (2 ** attempt)) * (0.5 + float(random_fn()))
+
+
+def _upstream_detail(response):
+    """Short sanitized upstream error detail for 422 surfacing."""
+    try:
+        data = response.json()
+    except Exception:
+        data = None
+    detail = ""
+    if isinstance(data, dict):
+        for key in ("message", "detail", "title"):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                detail = value.strip()
+                break
+        if not detail and isinstance(data.get("error"), dict):
+            value = data["error"].get("message")
+            if isinstance(value, str) and value.strip():
+                detail = value.strip()
+    if not detail:
+        try:
+            detail = " ".join(str(getattr(response, "text", "") or "").split())
+        except Exception:
+            detail = ""
+    return detail[:300]
 
 
 def request_kimi(
@@ -76,11 +109,16 @@ def request_kimi(
             )
             status = response.status_code
             if status in RETRYABLE_STATUSES and attempt < attempts - 1:
-                sleep(_delay(attempt, response.headers, random_value))
+                sleep(_delay(attempt, response.headers, random_value, status=status))
                 continue
             if not response.ok:
                 code, retryable = classify_status(status)
-                raise KimiError(code, f"Kimi API returned HTTP {status}", retryable=retryable, status=status)
+                message = f"Kimi API returned HTTP {status}"
+                if status == 422:
+                    detail = _upstream_detail(response)
+                    if detail:
+                        message = f"Kimi API HTTP 422 upstream error: {detail}"
+                raise KimiError(code, message, retryable=retryable, status=status)
             data = response.json()
             choices = data.get("choices") if isinstance(data, dict) else None
             if not isinstance(choices, list) or not choices:
