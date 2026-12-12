@@ -182,10 +182,12 @@ class RemoteProductionCoordinator:
                     existing_state, _ = self.client.repository.get_state(
                         known[candidate_id]
                     )
-                    # A terminally FAILED/CANCELLED job must not block a
-                    # later resubmission (e.g. after a provider outage
-                    # fix); active/completed jobs still dedupe.
-                    if existing_state.get("state") not in ("FAILED", "CANCELLED"):
+                    # A terminally FAILED job must not block a later
+                    # resubmission (e.g. after a provider outage fix);
+                    # CANCELLED is an intentional operator stop and
+                    # must stay stopped (supervisor polls would
+                    # otherwise resurrect it every cycle).
+                    if existing_state.get("state") != "FAILED":
                         continue
                 except KeyError:
                     pass
