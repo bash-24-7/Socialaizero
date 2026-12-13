@@ -48,7 +48,10 @@ VIDEO_DIRECTION = (
     "No em dashes in narration or on-screen text. Hook headline visible "
     "from frame 0, a motion beat at least every 3 seconds, and the final "
     "scene must end with a follow instruction (Follow Randomly Wired "
-    "for daily AI news) shown on screen."
+    "for daily AI news) shown on screen. Use the full engine toolset "
+    "per scene: givemotion (captions/charts), hyperframes (kinetic "
+    "titles), motion canvas (diagrams), remotion/animate/bang-motion/"
+    "vox-explainer/seecode as fits the story."
 )
 
 

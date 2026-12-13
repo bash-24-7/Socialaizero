@@ -53,6 +53,7 @@ TOOL_REPOS = (
     ("seecode", "https://github.com/Aryanutkarsh/SeeCode"),
     ("open-lofi", "https://github.com/btahir/open-lofi"),
     ("givemotion", "https://github.com/givemotion/givemotion"),
+    ("motion-canvas", "https://github.com/motion-canvas/motion-canvas"),
 )
 
 

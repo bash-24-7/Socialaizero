@@ -18,7 +18,7 @@ from video.remote.qa import run_production_qa
 
 OPENCODE_ENGINES = frozenset({
     "remotion", "animate", "bang_motion", "openmontage", "vox_explainer",
-    "givemotion",
+    "givemotion", "hyperframes", "motion_canvas",
 })
 REQUIRED_OUTPUTS = (
     "final_video.mp4", "thumbnail.jpg", "subtitles.srt",

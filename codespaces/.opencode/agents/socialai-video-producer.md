@@ -49,23 +49,27 @@ Required outputs in that work directory:
   `hashtags` (5–8 unique `#Tag` values, each appearing exactly once
   in the description)
 
-Engine selection:
+Engine selection (use the full toolset on every video; pick per
+scene by what the scene needs and declare it in `engine`):
 
 - `givemotion` (in `$SOCIALAI_TOOLS_DIR/givemotion`, CLI via
-  `npx -y givemotion`) is preferred for kinetic-type, caption-led and
-  chart scenes: read its SKILL.md first, then use its loop —
+  `npx -y givemotion`): preferred for caption-led, kinetic-type and
+  chart scenes. Read its SKILL.md first, then loop —
   `givemotion check` → `givemotion snapshot` (look at
-  `snapshots/sheet.png`) → `givemotion render`. It runs on Node 20+,
-  mixes narration + ducked music, and word-times captions from a
-  `data-words` transcript. Declare `"engine": "givemotion"` in scenes
-  you render with it.
-- `remotion` remains the default for structured scene templates from
-  `../video_studio`. `animate`, `bang_motion`, `openmontage`,
-  `vox_explainer` remain available per the lockfile roles.
-- HyperFrames was evaluated and proven renderable, but is not wired
-  as a default engine (Node ≥22.19 + Android path-safety check
-  friction); use it only if a scene clearly needs it and you can
-  verify the render locally.
+  `snapshots/sheet.png`) → `givemotion render`. Node 20+, ducked
+  music mixing, word-timed captions from a `data-words` transcript.
+- `hyperframes` (CLI via `npx -y hyperframes`, Node ≥22.19): kinetic
+  titles, data-chart blocks and HTML compositions. Proven renderable
+  in proot with a Node 22 tarball; declare `"engine": "hyperframes"`.
+- `motion_canvas` (repo in `$SOCIALAI_TOOLS_DIR/motion-canvas`):
+  technical/architecture diagrams and educational animations.
+- `remotion` (default structured templates in `../video_studio`),
+  `animate`, `bang_motion`, `openmontage`, `vox_explainer` per the
+  lockfile roles, and `seecode` (in `$SOCIALAI_TOOLS_DIR/seecode`)
+  for animated system/code diagrams.
+- Music from `$SOCIALAI_TOOLS_DIR/open-lofi` (CC0 tracks) ducked
+  under narration; SFX via the claude-remotion-skill generators.
+  Voice via Pocket TTS when installed, else the provisioned TTS.
 
 Evidence rules (non-negotiable):
 
